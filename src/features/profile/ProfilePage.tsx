@@ -1,0 +1,1237 @@
+'use client';
+
+import {zodResolver} from '@hookform/resolvers/zod';
+import {
+  ArrowLeft,
+  Bookmark,
+  BookOpen,
+  Briefcase,
+  Building2,
+  Camera,
+  Check,
+  Film,
+  GraduationCap,
+  Grid,
+  Link as LinkIcon,
+  MapPin,
+  MessageCircle,
+  Settings,
+  ShieldAlert,
+  ShieldBan,
+  ShieldCheck,
+  Tag,
+  Trash2,
+  UploadCloud,
+  User as UserIcon,
+  UserCheck,
+  UserMinus,
+  UserPlus,
+} from 'lucide-react';
+import {type ChangeEvent, useCallback, useMemo, useRef, useState} from 'react';
+import {useDropzone} from 'react-dropzone';
+import {useForm, useWatch} from 'react-hook-form';
+import {Link, useNavigate, useParams} from 'react-router-dom';
+import {toast} from 'sonner';
+import {VerifiedBadge} from '@/src/components/shared/VerifiedBadge';
+import {Avatar} from '@/src/components/ui/Avatar';
+import {Button} from '@/src/components/ui/Button';
+import {EmptyState} from '@/src/components/ui/EmptyState';
+import {Modal} from '@/src/components/ui/Modal';
+import {PostCard} from '@/src/features/feed/components/PostCard';
+import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
+import {useDocumentMeta} from '@/src/hooks/useDocumentMeta';
+import {cn} from '@/src/lib/cn';
+import {type EditProfileFormValues, editProfileSchema} from '@/src/schemas';
+import {
+  blockUser,
+  toggleFollowUser,
+  unblockUser,
+  updateCurrentProfile,
+} from '@/src/store/slices/authSlice';
+import {openOrCreateDirectConversation} from '@/src/store/slices/messagingSlice';
+import {pushNotification} from '@/src/store/slices/notificationsSlice';
+import {PostItem, UserRole} from '@/src/types';
+import {formatCompactNumber} from '@/src/utils/format';
+
+type ProfileTab = 'posts' | 'reels' | 'tagged' | 'saved';
+
+const GENDER_OPTIONS = [
+  'Prefer not to say',
+  'Female',
+  'Male',
+  'Non-binary',
+  'Other',
+];
+
+function readImageAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) {
+      reject(new Error('Please select an image file (JPG, PNG, WEBP).'));
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      reject(new Error('Image size must be under 8 MB.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Unable to read image file.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Failed to load image preview.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function normalizeWebsiteHref(url: string): string {
+  const trimmed = url.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+export function ProfilePage() {
+  const {userId: routeUserId} = useParams<{userId?: string}>();
+  const navigate = useNavigate();
+  const dispatch = useAppDispatch();
+
+  const users = useAppSelector((s) => s.auth.users);
+  const currentUserId = useAppSelector((s) => s.auth.currentUserId);
+  const followingIds = useAppSelector((s) => s.auth.followingIds);
+  const followingGraph = useAppSelector((s) => s.auth.followingGraph);
+  const blockedUserIds = useAppSelector((s) => s.auth.blockedUserIds);
+  const posts = useAppSelector((s) => s.feed.posts);
+  const savedPostIds = useAppSelector((s) => s.feed.savedPostIds);
+
+  const currentUser = users.find((u) => u.id === currentUserId);
+  const resolvedUser = routeUserId
+    ? users.find((u) => u.id === routeUserId || u.username === routeUserId)
+    : users.find((u) => u.id === currentUserId) || users[0];
+
+  const user = resolvedUser;
+  const isOwnProfile = Boolean(user && user.id === currentUserId);
+
+  useDocumentMeta(
+    user ? `${user.displayName} (@${user.username})` : 'Profile Not Found',
+    user?.bio || 'Explore user profile, connections, and published visual stories.'
+  );
+
+  const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
+  const [editOpen, setEditOpen] = useState(false);
+  const [followModal, setFollowModal] = useState<'followers' | 'following' | null>(null);
+  const [selectedPost, setSelectedPost] = useState<PostItem | null>(null);
+  const [hoverFollowBtn, setHoverFollowBtn] = useState(false);
+
+  const [draftAvatarUrl, setDraftAvatarUrl] = useState<string | undefined>(user?.avatarUrl);
+  const [draftCoverUrl, setDraftCoverUrl] = useState<string | undefined>(user?.coverUrl);
+
+  const quickCoverInputRef = useRef<HTMLInputElement>(null);
+  const quickAvatarInputRef = useRef<HTMLInputElement>(null);
+  const modalAvatarInputRef = useRef<HTMLInputElement>(null);
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    control,
+    formState: {errors},
+  } = useForm<EditProfileFormValues>({
+    resolver: zodResolver(editProfileSchema),
+    defaultValues: {
+      displayName: user?.displayName || '',
+      username: user?.username || '',
+      bio: user?.bio || '',
+      work: user?.work || '',
+      companyName: user?.companyName || '',
+      address: user?.address || '',
+      location: user?.location || '',
+      school: user?.school || '',
+      college: user?.college || '',
+      university: user?.university || '',
+      gender: user?.gender || 'Prefer not to say',
+      website: user?.website || '',
+    },
+  });
+
+  const openEditModal = () => {
+    if (!user) return;
+    reset({
+      displayName: user.displayName,
+      username: user.username,
+      bio: user.bio,
+      work: user.work || '',
+      companyName: user.companyName || '',
+      address: user.address || '',
+      location: user.location || '',
+      school: user.school || '',
+      college: user.college || '',
+      university: user.university || '',
+      gender: user.gender || 'Prefer not to say',
+      website: user.website || '',
+    });
+    setDraftAvatarUrl(user.avatarUrl);
+    setDraftCoverUrl(user.coverUrl);
+    setEditOpen(true);
+  };
+
+  const bioValue = useWatch({control, name: 'bio'}) || '';
+
+  const onDropCover = useCallback(async (acceptedFiles: File[]) => {
+    const file = acceptedFiles[0];
+    if (!file) return;
+    try {
+      const dataUrl = await readImageAsDataUrl(file);
+      setDraftCoverUrl(dataUrl);
+      toast.success('Cover preview ready — save to apply');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Invalid cover image');
+    }
+  }, []);
+
+  const {
+    getRootProps: getCoverRootProps,
+    getInputProps: getCoverInputProps,
+    isDragActive: isCoverDragActive,
+  } = useDropzone({
+    onDrop: onDropCover,
+    accept: {'image/*': []},
+    maxFiles: 1,
+    multiple: false,
+  });
+
+  const userFollowersList = useMemo(() => {
+    if (!user) return [];
+    return users.filter(
+      (candidate) =>
+        candidate.id !== user.id &&
+        (followingGraph[candidate.id] ?? []).includes(user.id)
+    );
+  }, [users, user, followingGraph]);
+
+  const userFollowingList = useMemo(() => {
+    if (!user) return [];
+    const targetFollowingIds = followingGraph[user.id] ?? [];
+    return users.filter(
+      (candidate) => candidate.id !== user.id && targetFollowingIds.includes(candidate.id)
+    );
+  }, [users, user, followingGraph]);
+
+  const mutualConnections = useMemo(() => {
+    if (!user || isOwnProfile) return [];
+    return userFollowersList.filter(
+      (person) => person.id !== currentUserId && followingIds.includes(person.id)
+    );
+  }, [user, isOwnProfile, userFollowersList, currentUserId, followingIds]);
+
+  if (!user) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-12">
+        <EmptyState
+          icon={UserIcon}
+          title="User profile not found"
+          description="This account ID or handle does not exist or may have been removed."
+          action={
+            <Button onClick={() => navigate('/')}>
+              <ArrowLeft className="h-4 w-4" />
+              Back to Home
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  const isFollowing = followingIds.includes(user.id);
+  const followsYou = !isOwnProfile && (followingGraph[user.id] ?? []).includes(currentUserId);
+  const isMutual = isFollowing && followsYou;
+  const isBlocked = !isOwnProfile && blockedUserIds.includes(user.id);
+
+  const userPosts = posts.filter((p) => p.authorId === user.id && p.status === 'published');
+  const savedPosts = isOwnProfile ? posts.filter((p) => savedPostIds.includes(p.id)) : [];
+  const taggedPosts = posts
+    .filter((p) => p.authorId !== user.id && p.status === 'published')
+    .slice(0, 2);
+
+  const handleToggleFollow = (targetId: string, targetName: string) => {
+    const currentlyFollowing = followingIds.includes(targetId);
+    dispatch(toggleFollowUser(targetId));
+    if (currentlyFollowing) {
+      toast.info(`Unfollowed ${targetName}`);
+    } else {
+      toast.success(`Following ${targetName}`);
+      if (currentUser) {
+        dispatch(
+          pushNotification({
+            id: `not_follow_${Date.now()}`,
+            actorId: currentUser.id,
+            type: 'follow',
+            title: `You started following ${targetName}`,
+            description: 'Their latest visual posts will appear in your Following feed.',
+            createdAt: new Date().toISOString(),
+            isRead: true,
+            targetPath: `/profile/${targetId}`,
+          })
+        );
+      }
+    }
+  };
+
+  const handleMessageUser = () => {
+    dispatch(
+      openOrCreateDirectConversation({
+        currentUserId,
+        targetUserId: user.id,
+      })
+    );
+    navigate('/messages');
+  };
+
+  const handleToggleBlock = () => {
+    if (isBlocked) {
+      dispatch(unblockUser(user.id));
+      toast.success(`Unblocked @${user.username}`);
+    } else {
+      dispatch(blockUser(user.id));
+      toast.info(`Blocked @${user.username}`);
+    }
+  };
+
+  const handleQuickCoverUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await readImageAsDataUrl(file);
+      dispatch(
+        updateCurrentProfile({
+          displayName: user.displayName,
+          username: user.username,
+          bio: user.bio,
+          location: user.location,
+          website: user.website,
+          coverUrl: dataUrl,
+        })
+      );
+      toast.success('Cover photo updated');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to upload cover photo');
+    }
+  };
+
+  const handleQuickAvatarUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await readImageAsDataUrl(file);
+      dispatch(
+        updateCurrentProfile({
+          displayName: user.displayName,
+          username: user.username,
+          bio: user.bio,
+          location: user.location,
+          website: user.website,
+          avatarUrl: dataUrl,
+        })
+      );
+      toast.success('Profile photo updated');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to upload profile photo');
+    }
+  };
+
+  const handleModalAvatarUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await readImageAsDataUrl(file);
+      setDraftAvatarUrl(dataUrl);
+      toast.success('Profile photo preview ready');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to load profile photo');
+    }
+  };
+
+  const onSaveProfile = (values: EditProfileFormValues) => {
+    dispatch(
+      updateCurrentProfile({
+        displayName: values.displayName.trim(),
+        username: values.username.trim(),
+        bio: values.bio.trim(),
+        work: values.work?.trim() || undefined,
+        companyName: values.companyName?.trim() || undefined,
+        address: values.address?.trim() || undefined,
+        location: values.location?.trim() || undefined,
+        school: values.school?.trim() || undefined,
+        college: values.college?.trim() || undefined,
+        university: values.university?.trim() || undefined,
+        gender: values.gender?.trim() || undefined,
+        website: values.website?.trim() || undefined,
+        avatarUrl: draftAvatarUrl,
+        coverUrl: draftCoverUrl,
+      })
+    );
+    setEditOpen(false);
+    toast.success('Profile details updated');
+  };
+
+  const tabContent =
+    activeTab === 'posts'
+      ? userPosts
+      : activeTab === 'saved'
+      ? savedPosts
+      : activeTab === 'tagged'
+      ? taggedPosts
+      : [];
+
+  const profileTabs = isOwnProfile
+    ? ([
+        {id: 'posts' as const, label: 'Posts', icon: Grid},
+        {id: 'reels' as const, label: 'Reels', icon: Film},
+        {id: 'tagged' as const, label: 'Tagged', icon: Tag},
+        {id: 'saved' as const, label: 'Saved (Private)', icon: Bookmark},
+      ] as const)
+    : ([
+        {id: 'posts' as const, label: 'Posts', icon: Grid},
+        {id: 'reels' as const, label: 'Reels', icon: Film},
+        {id: 'tagged' as const, label: 'Tagged', icon: Tag},
+      ] as const);
+
+  const hasAboutDetails = Boolean(
+    user.work ||
+      user.companyName ||
+      user.address ||
+      user.location ||
+      user.university ||
+      user.college ||
+      user.school ||
+      (user.gender && user.gender !== 'Prefer not to say') ||
+      user.website
+  );
+
+  const inputClass =
+    'mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#060D1B] dark:text-slate-100 dark:placeholder:text-slate-500';
+
+  const modalUsersList =
+    followModal === 'followers' ? userFollowersList : userFollowingList;
+
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 space-y-6">
+      {/* Navigation strip when visiting another creator's profile */}
+      {!isOwnProfile && (
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-800 dark:bg-[#0B1426] dark:text-slate-200 dark:hover:bg-[#172847] dark:hover:text-cyan-300 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back</span>
+          </button>
+          <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+            @{user.username} · ID: {user.id}
+          </span>
+        </div>
+      )}
+
+      {/* Hidden quick-upload inputs for own profile */}
+      {isOwnProfile && (
+        <>
+          <input
+            ref={quickCoverInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleQuickCoverUpload}
+            className="hidden"
+          />
+          <input
+            ref={quickAvatarInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleQuickAvatarUpload}
+            className="hidden"
+          />
+        </>
+      )}
+
+      {/* Cover + Profile Summary */}
+      <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800/80 dark:bg-[#0B1426]">
+        <div className="group relative h-44 sm:h-56 bg-gradient-to-r from-blue-700 to-cyan-600">
+          {user.coverUrl && (
+            <img
+              src={user.coverUrl}
+              alt={`${user.displayName} cover`}
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover"
+            />
+          )}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/35 via-transparent to-transparent" />
+          {isOwnProfile && (
+            <button
+              type="button"
+              onClick={() => quickCoverInputRef.current?.click()}
+              className="absolute right-3 bottom-3 inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-slate-950/70 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm hover:bg-slate-950/90 transition-colors cursor-pointer"
+            >
+              <Camera className="h-3.5 w-3.5 text-cyan-300" />
+              <span>Change Cover</span>
+            </button>
+          )}
+        </div>
+
+        <div className="px-5 pb-6">
+          <div className="-mt-11 flex flex-wrap items-end justify-between gap-4">
+            <div className="relative">
+              <Avatar
+                name={user.displayName}
+                src={user.avatarUrl}
+                size="xl"
+                className="rounded-full ring-4 ring-white dark:ring-[#0B1426]"
+              />
+              {isOwnProfile && (
+                <button
+                  type="button"
+                  onClick={() => quickAvatarInputRef.current?.click()}
+                  aria-label="Upload profile photo"
+                  title="Change profile photo"
+                  className="absolute right-0 bottom-0 flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-blue-600 text-white shadow-sm hover:bg-blue-700 dark:border-[#0B1426] cursor-pointer transition-colors"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-3">
+              {isOwnProfile ? (
+                <>
+                  {user.role === UserRole.BUSINESS_ACCOUNT && (
+                    <Link to="/business">
+                      <Button size="sm">
+                        <Briefcase className="h-4 w-4" />
+                        Business Suite
+                      </Button>
+                    </Link>
+                  )}
+                  {user.role === UserRole.MODERATOR && (
+                    <Link to="/moderator">
+                      <Button size="sm">
+                        <ShieldAlert className="h-4 w-4" />
+                        Moderator Console
+                      </Button>
+                    </Link>
+                  )}
+                  {user.role === UserRole.ADMIN && (
+                    <Link to="/admin">
+                      <Button size="sm">
+                        <ShieldCheck className="h-4 w-4" />
+                        Admin Console
+                      </Button>
+                    </Link>
+                  )}
+                  <Button variant="outline" size="sm" onClick={openEditModal}>
+                    Edit Profile
+                  </Button>
+                  <Link to="/settings">
+                    <Button variant="secondary" size="sm">
+                      <Settings className="h-4 w-4" />
+                      Settings
+                    </Button>
+                  </Link>
+                </>
+              ) : (
+                <>
+                  <Button
+                    size="sm"
+                    variant={isFollowing ? 'secondary' : 'primary'}
+                    onMouseEnter={() => setHoverFollowBtn(true)}
+                    onMouseLeave={() => setHoverFollowBtn(false)}
+                    onClick={() => handleToggleFollow(user.id, user.displayName)}
+                    disabled={isBlocked}
+                    className={cn(
+                      'min-w-[116px]',
+                      isFollowing &&
+                        hoverFollowBtn &&
+                        'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300'
+                    )}
+                  >
+                    {isFollowing ? (
+                      hoverFollowBtn ? (
+                        <>
+                          <UserMinus className="h-4 w-4" />
+                          Unfollow
+                        </>
+                      ) : (
+                        <>
+                          <UserCheck className="h-4 w-4" />
+                          Following
+                        </>
+                      )
+                    ) : followsYou ? (
+                      <>
+                        <UserPlus className="h-4 w-4" />
+                        Follow Back
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="h-4 w-4" />
+                        Follow
+                      </>
+                    )}
+                  </Button>
+
+                  <Button size="sm" variant="outline" onClick={handleMessageUser}>
+                    <MessageCircle className="h-4 w-4" />
+                    Message
+                  </Button>
+
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={handleToggleBlock}
+                    title={isBlocked ? 'Unblock user' : 'Block user'}
+                    className={cn(
+                      isBlocked && 'text-rose-600 dark:text-rose-400'
+                    )}
+                  >
+                    <ShieldBan className="h-4 w-4" />
+                    {isBlocked ? 'Unblock' : 'Block'}
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
+                {user.displayName}
+              </h1>
+              <VerifiedBadge role={user.role} isVerified={user.isVerified} size="md" />
+              {!isOwnProfile && isMutual && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                  <Check className="h-3 w-3" />
+                  Mutual · Follows you
+                </span>
+              )}
+              {!isOwnProfile && !isMutual && followsYou && (
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  Follows you
+                </span>
+              )}
+              {!isOwnProfile && isBlocked && (
+                <span className="rounded-md bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                  Blocked
+                </span>
+              )}
+            </div>
+
+            <p className="text-sm text-slate-500 dark:text-slate-400">@{user.username}</p>
+            <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+              {user.bio}
+            </p>
+
+            {/* Mutual Connections Line on Visited Profiles */}
+            {!isOwnProfile && mutualConnections.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span>Followed by</span>
+                {mutualConnections.slice(0, 2).map((person, index) => (
+                  <span key={person.id} className="inline-flex items-center gap-1">
+                    {index > 0 && <span>,</span>}
+                    <Link
+                      to={`/profile/${person.id}`}
+                      className="font-semibold text-slate-800 hover:text-blue-600 hover:underline dark:text-slate-200 dark:hover:text-cyan-400"
+                    >
+                      {person.displayName}
+                    </Link>
+                  </span>
+                ))}
+                {mutualConnections.length > 2 && (
+                  <span>and {mutualConnections.length - 2} other you follow</span>
+                )}
+              </div>
+            )}
+
+            {/* Structured Professional & Education Details */}
+            {hasAboutDetails && (
+              <div className="mt-4 grid grid-cols-1 gap-2.5 rounded-xl border border-slate-100 bg-slate-50/70 p-4 text-xs text-slate-600 sm:grid-cols-2 dark:border-slate-800 dark:bg-[#060D1B]/70 dark:text-slate-300">
+                {(user.work || user.companyName) && (
+                  <div className="flex items-start gap-2">
+                    <Briefcase className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-cyan-400" />
+                    <span>
+                      <strong className="font-medium text-slate-900 dark:text-slate-100">
+                        {user.work || 'Team Member'}
+                      </strong>
+                      {user.companyName && (
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {' '}
+                          at {user.companyName}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                )}
+
+                {(user.address || user.location) && (
+                  <div className="flex items-start gap-2">
+                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-cyan-400" />
+                    <span>
+                      {user.address ? (
+                        <>
+                          {user.address}
+                          {user.location && !user.address.includes(user.location) && (
+                            <span className="text-slate-500 dark:text-slate-400">
+                              {' '}
+                              · {user.location}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        user.location
+                      )}
+                    </span>
+                  </div>
+                )}
+
+                {user.university && (
+                  <div className="flex items-start gap-2">
+                    <GraduationCap className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-cyan-400" />
+                    <span>
+                      <span className="text-slate-500 dark:text-slate-400">University: </span>
+                      <strong className="font-medium text-slate-900 dark:text-slate-100">
+                        {user.university}
+                      </strong>
+                    </span>
+                  </div>
+                )}
+
+                {user.college && (
+                  <div className="flex items-start gap-2">
+                    <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-cyan-400" />
+                    <span>
+                      <span className="text-slate-500 dark:text-slate-400">College: </span>
+                      <strong className="font-medium text-slate-900 dark:text-slate-100">
+                        {user.college}
+                      </strong>
+                    </span>
+                  </div>
+                )}
+
+                {user.school && (
+                  <div className="flex items-start gap-2">
+                    <BookOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-cyan-400" />
+                    <span>
+                      <span className="text-slate-500 dark:text-slate-400">School: </span>
+                      <strong className="font-medium text-slate-900 dark:text-slate-100">
+                        {user.school}
+                      </strong>
+                    </span>
+                  </div>
+                )}
+
+                {user.gender && user.gender !== 'Prefer not to say' && (
+                  <div className="flex items-start gap-2">
+                    <UserIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-cyan-400" />
+                    <span>
+                      <span className="text-slate-500 dark:text-slate-400">Gender: </span>
+                      <strong className="font-medium text-slate-900 dark:text-slate-100">
+                        {user.gender}
+                      </strong>
+                    </span>
+                  </div>
+                )}
+
+                {user.website && (
+                  <div className="flex items-start gap-2">
+                    <LinkIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-cyan-400" />
+                    <a
+                      href={normalizeWebsiteHref(user.website)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-medium text-blue-600 hover:underline dark:text-cyan-400 truncate"
+                    >
+                      {user.website}
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="mt-4 flex flex-wrap items-center gap-6 border-t border-slate-100 pt-4 text-sm dark:border-slate-800">
+              <span className="tabular-nums">
+                <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                  {userPosts.length}
+                </strong>{' '}
+                <span className="text-slate-500 dark:text-slate-400">Posts</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setFollowModal('followers')}
+                className="tabular-nums hover:text-blue-600 dark:hover:text-cyan-400 cursor-pointer"
+              >
+                <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                  {formatCompactNumber(user.followersCount)}
+                </strong>{' '}
+                <span className="text-slate-500 dark:text-slate-400">Followers</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFollowModal('following')}
+                className="tabular-nums hover:text-blue-600 dark:hover:text-cyan-400 cursor-pointer"
+              >
+                <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                  {formatCompactNumber(user.followingCount)}
+                </strong>{' '}
+                <span className="text-slate-500 dark:text-slate-400">Following</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Profile Tabs */}
+      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 overflow-x-auto scroll-x-thin pb-1">
+        {profileTabs.map(({id, label, icon: Icon}) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setActiveTab(id)}
+            className={cn(
+              'inline-flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer',
+              activeTab === id
+                ? 'border-blue-600 text-blue-600 dark:border-cyan-400 dark:text-cyan-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-cyan-300'
+            )}
+          >
+            <Icon className="h-4 w-4" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Grid View */}
+      {isBlocked ? (
+        <EmptyState
+          icon={ShieldBan}
+          title={`You blocked @${user.username}`}
+          description="Unblock this account to view their posts, stories, and public gallery."
+          action={
+            <Button variant="outline" onClick={handleToggleBlock}>
+              Unblock @{user.username}
+            </Button>
+          }
+        />
+      ) : tabContent.length === 0 ? (
+        <EmptyState
+          icon={activeTab === 'saved' ? Bookmark : Grid}
+          title={`No ${activeTab} items yet`}
+          description={
+            activeTab === 'saved'
+              ? 'Posts you bookmark from your feed appear privately here.'
+              : 'Published items in this section will display in a 3-column gallery.'
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {tabContent.map((post) => (
+            <button
+              key={post.id}
+              type="button"
+              onClick={() => setSelectedPost(post)}
+              className="group relative aspect-square overflow-hidden rounded-xl border border-slate-200 bg-slate-100 text-left dark:border-slate-800 dark:bg-slate-900 cursor-pointer"
+            >
+              {post.media[0]?.url ? (
+                <img
+                  src={post.media[0].url}
+                  alt={post.media[0].alt}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center p-4 text-xs text-slate-600 dark:text-slate-300">
+                  <p className="line-clamp-4">{post.caption}</p>
+                </div>
+              )}
+              <div className="absolute inset-0 flex items-end bg-gradient-to-t from-black/75 via-transparent to-transparent p-3 opacity-0 group-hover:opacity-100 transition-opacity">
+                <p className="line-clamp-2 text-xs text-white">{post.caption}</p>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Post Inspection Modal */}
+      <Modal
+        open={Boolean(selectedPost)}
+        onClose={() => setSelectedPost(null)}
+        title="Post Details"
+        maxWidthClass="max-w-xl"
+      >
+        {selectedPost && <PostCard post={selectedPost} />}
+      </Modal>
+
+      {/* Upgraded Edit Profile Modal (Own Profile Only) */}
+      {isOwnProfile && (
+        <Modal
+          open={editOpen}
+          onClose={() => setEditOpen(false)}
+          title="Edit Professional Profile"
+          description="Update your cover photo, profile picture, work, education, and personal details."
+          maxWidthClass="max-w-2xl"
+        >
+          <form onSubmit={handleSubmit(onSaveProfile)} className="space-y-6">
+            {/* Cover & Avatar Photo Upload Section */}
+            <div className="space-y-4">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Cover Photo
+                  </label>
+                  {draftCoverUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setDraftCoverUrl(undefined)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-red-600 hover:underline dark:text-red-400 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Remove cover
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  {...getCoverRootProps()}
+                  className={cn(
+                    'relative h-32 w-full overflow-hidden rounded-xl border-2 border-dashed transition-colors cursor-pointer',
+                    isCoverDragActive
+                      ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40'
+                      : 'border-slate-200 hover:border-blue-500 dark:border-slate-700 dark:hover:border-cyan-500'
+                  )}
+                >
+                  <input {...getCoverInputProps()} />
+                  {draftCoverUrl ? (
+                    <>
+                      <img
+                        src={draftCoverUrl}
+                        alt="Cover preview"
+                        className="h-full w-full object-cover"
+                      />
+                      <div className="absolute inset-0 flex items-center justify-center bg-slate-950/45 opacity-0 hover:opacity-100 transition-opacity">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950/80 px-3 py-1.5 text-xs font-medium text-white">
+                          <UploadCloud className="h-4 w-4 text-cyan-400" />
+                          Drop or click to replace cover photo
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex h-full flex-col items-center justify-center text-center px-4">
+                      <UploadCloud className="h-6 w-6 text-blue-600 dark:text-cyan-400" />
+                      <p className="mt-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
+                        Drag & drop a cover photo here, or click to upload
+                      </p>
+                      <p className="text-[11px] text-slate-400">Recommended 1600×500 · Max 8 MB</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-[#060D1B]">
+                <div className="flex items-center gap-3">
+                  <Avatar name={user.displayName} src={draftAvatarUrl} size="lg" />
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      Profile Photo
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      JPG, PNG, or WEBP up to 8 MB
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={modalAvatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleModalAvatarUpload}
+                    className="hidden"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => modalAvatarInputRef.current?.click()}
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    Upload Photo
+                  </Button>
+                  {draftAvatarUrl && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setDraftAvatarUrl(undefined)}
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Identity & Bio */}
+            <div className="space-y-4 border-t border-slate-100 pt-5 dark:border-slate-800">
+              <h3 className="font-display text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Identity & Bio
+              </h3>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Display Name
+                  </label>
+                  <input type="text" {...register('displayName')} className={inputClass} />
+                  {errors.displayName && (
+                    <p className="mt-1 text-xs text-red-600">{errors.displayName.message}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Username
+                  </label>
+                  <input type="text" {...register('username')} className={inputClass} />
+                  {errors.username && (
+                    <p className="mt-1 text-xs text-red-600">{errors.username.message}</p>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Bio
+                  </label>
+                  <span className="text-[11px] text-slate-400 tabular-nums">
+                    {bioValue.length}/300
+                  </span>
+                </div>
+                <textarea
+                  rows={3}
+                  {...register('bio')}
+                  placeholder="Share your creative focus, role, or studio story..."
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#060D1B] dark:text-slate-100 dark:placeholder:text-slate-500"
+                />
+                {errors.bio && <p className="mt-1 text-xs text-red-600">{errors.bio.message}</p>}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Gender
+                  </label>
+                  <select {...register('gender')} className={inputClass}>
+                    {GENDER_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Website / Portfolio
+                  </label>
+                  <input
+                    type="text"
+                    {...register('website')}
+                    placeholder="https://yourportfolio.com"
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Work & Address */}
+            <div className="space-y-4 border-t border-slate-100 pt-5 dark:border-slate-800">
+              <h3 className="font-display text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Work & Location
+              </h3>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Work / Job Title
+                  </label>
+                  <input
+                    type="text"
+                    {...register('work')}
+                    placeholder="e.g. Senior Product Designer"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Company / Organization
+                  </label>
+                  <input
+                    type="text"
+                    {...register('companyName')}
+                    placeholder="e.g. Studio North"
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    City / Region
+                  </label>
+                  <input
+                    type="text"
+                    {...register('location')}
+                    placeholder="e.g. Lisbon, Portugal"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Address
+                  </label>
+                  <input
+                    type="text"
+                    {...register('address')}
+                    placeholder="Street, suite, postal code"
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Education */}
+            <div className="space-y-4 border-t border-slate-100 pt-5 dark:border-slate-800">
+              <h3 className="font-display text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Education
+              </h3>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    School
+                  </label>
+                  <input
+                    type="text"
+                    {...register('school')}
+                    placeholder="High school"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    College
+                  </label>
+                  <input
+                    type="text"
+                    {...register('college')}
+                    placeholder="College name"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    University
+                  </label>
+                  <input
+                    type="text"
+                    {...register('university')}
+                    placeholder="University name"
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+              <Button variant="outline" onClick={() => setEditOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit">Save Changes</Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Followers / Following Modal for the viewed profile */}
+      <Modal
+        open={Boolean(followModal)}
+        onClose={() => setFollowModal(null)}
+        title={
+          followModal === 'followers'
+            ? `${user.displayName}'s Followers`
+            : `${user.displayName} is Following`
+        }
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-3">
+          {modalUsersList.length === 0 ? (
+            <p className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+              {followModal === 'followers'
+                ? 'No followers recorded yet.'
+                : 'Not following any accounts yet.'}
+            </p>
+          ) : (
+            modalUsersList.map((person) => {
+              const personIsFollowing = followingIds.includes(person.id);
+              const personFollowsCurrent = (followingGraph[person.id] ?? []).includes(
+                currentUserId
+              );
+              const isSelf = person.id === currentUserId;
+              return (
+                <div key={person.id} className="flex items-center justify-between gap-3">
+                  <Link
+                    to={`/profile/${person.id}`}
+                    onClick={() => setFollowModal(null)}
+                    className="flex items-center gap-2.5 min-w-0 group"
+                  >
+                    <Avatar name={person.displayName} src={person.avatarUrl} size="sm" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1">
+                        <p className="truncate text-sm font-medium text-slate-900 group-hover:text-blue-600 dark:text-slate-100 dark:group-hover:text-cyan-300">
+                          {person.displayName}
+                        </p>
+                        <VerifiedBadge role={person.role} isVerified={person.isVerified} />
+                      </div>
+                      <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                        @{person.username}
+                        {!isSelf && personFollowsCurrent && ' · Follows you'}
+                      </p>
+                    </div>
+                  </Link>
+                  {!isSelf && (
+                    <Button
+                      size="sm"
+                      variant={personIsFollowing ? 'secondary' : 'outline'}
+                      onClick={() => handleToggleFollow(person.id, person.displayName)}
+                    >
+                      {personIsFollowing
+                        ? 'Following'
+                        : personFollowsCurrent
+                        ? 'Follow Back'
+                        : 'Follow'}
+                    </Button>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </Modal>
+    </div>
+  );
+}
