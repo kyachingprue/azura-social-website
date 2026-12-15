@@ -1,10 +1,9 @@
 import {createSlice, type PayloadAction} from '@reduxjs/toolkit';
-import {ROLE_METADATA} from '@/src/constants';
-import {MOCK_USERS} from '@/src/mock-data/users';
 import {AccountStatus, UserProfile, UserRole} from '@/src/types';
 
 interface AuthState {
   isAuthenticated: boolean;
+  hydrationStatus: 'idle' | 'loading' | 'ready' | 'error';
   currentRole: UserRole;
   currentUserId: string;
   users: UserProfile[];
@@ -13,31 +12,14 @@ interface AuthState {
   blockedUserIds: string[];
 }
 
-const INITIAL_FOLLOWING_GRAPH: Record<string, string[]> = {
-  usr_elena: ['usr_kenji', 'usr_studio_kestrel', 'usr_marcus'],
-  usr_studio_kestrel: ['usr_elena', 'usr_nordic_atelier', 'usr_kenji'],
-  usr_kenji: ['usr_elena', 'usr_marcus', 'usr_nordic_atelier'],
-  usr_marcus: ['usr_elena', 'usr_kenji'],
-  usr_nordic_atelier: ['usr_elena', 'usr_studio_kestrel', 'usr_admin_claire'],
-  usr_mod_david: ['usr_admin_claire', 'usr_elena'],
-  usr_admin_claire: [
-    'usr_mod_david',
-    'usr_studio_kestrel',
-    'usr_nordic_atelier',
-    'usr_elena',
-  ],
-  usr_spam_bot99: [],
-};
-
-const defaultUserId = ROLE_METADATA[UserRole.NORMAL_USER].defaultUserId;
-
 const initialState: AuthState = {
-  isAuthenticated: true,
+  isAuthenticated: false,
+  hydrationStatus: 'idle',
   currentRole: UserRole.NORMAL_USER,
-  currentUserId: defaultUserId,
-  users: MOCK_USERS,
-  followingIds: INITIAL_FOLLOWING_GRAPH[defaultUserId] ?? [],
-  followingGraph: INITIAL_FOLLOWING_GRAPH,
+  currentUserId: '',
+  users: [],
+  followingIds: [],
+  followingGraph: {},
   blockedUserIds: [],
 };
 
@@ -45,32 +27,55 @@ export const authSlice = createSlice({
   name: 'auth',
   initialState,
   reducers: {
-    hydrateSession(
+    startSessionHydration(state) {
+      state.hydrationStatus = 'loading';
+    },
+    hydrateBasicSession(
       state,
-      action: PayloadAction<{role: UserRole; userId: string}>
+      action: PayloadAction<{user: UserProfile; role: UserRole}>
     ) {
-      const nextUserId = ROLE_METADATA[action.payload.role].defaultUserId;
       state.isAuthenticated = true;
       state.currentRole = action.payload.role;
-      state.currentUserId = nextUserId;
-      state.followingIds = state.followingGraph[nextUserId] ?? [];
+      state.currentUserId = action.payload.user.id;
+      state.users = [action.payload.user];
+    },
+    hydrateSession(
+      state,
+      action: PayloadAction<{
+        user: UserProfile;
+        users?: UserProfile[];
+        role: UserRole;
+      }>
+    ) {
+      state.isAuthenticated = true;
+      state.hydrationStatus = 'ready';
+      state.currentRole = action.payload.role;
+      state.currentUserId = action.payload.user.id;
+      state.users = action.payload.users ?? [action.payload.user];
+      state.followingIds = [];
+    },
+    addUsers(state, action: PayloadAction<UserProfile[]>) {
+      const existingIds = new Set(state.users.map((user) => user.id));
+      state.users.push(
+        ...action.payload.filter((user) => !existingIds.has(user.id))
+      );
+    },
+    failSessionHydration(state) {
+      state.hydrationStatus = 'error';
     },
     switchRole(state, action: PayloadAction<UserRole>) {
-      const nextUserId = ROLE_METADATA[action.payload].defaultUserId;
       state.currentRole = action.payload;
-      state.currentUserId = nextUserId;
-      state.followingIds = state.followingGraph[nextUserId] ?? [];
       state.isAuthenticated = true;
     },
     signInDemo(state, action: PayloadAction<{role: UserRole; email?: string}>) {
-      const nextUserId = ROLE_METADATA[action.payload.role].defaultUserId;
       state.isAuthenticated = true;
       state.currentRole = action.payload.role;
-      state.currentUserId = nextUserId;
-      state.followingIds = state.followingGraph[nextUserId] ?? [];
     },
     signOut(state) {
       state.isAuthenticated = false;
+      state.hydrationStatus = 'idle';
+      state.currentUserId = '';
+      state.users = [];
     },
     toggleFollowUser(state, action: PayloadAction<string>) {
       const targetId = action.payload;
@@ -188,7 +193,11 @@ export const authSlice = createSlice({
 });
 
 export const {
+  startSessionHydration,
+  hydrateBasicSession,
   hydrateSession,
+  addUsers,
+  failSessionHydration,
   switchRole,
   signInDemo,
   signOut,

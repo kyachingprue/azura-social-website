@@ -11,6 +11,54 @@ import {
 import {addComment, createPost, toggleLikePost, toggleSavePost} from '@/src/store/slices/feedSlice';
 import {BusinessCampaign, ModerationActionLog, PostItem, ReportStatus} from '@/src/types';
 
+interface CreatedPost {
+  id: string;
+  authorId: string;
+  caption: string;
+  category: PostItem['category'];
+  hashtags: string[];
+  location: string | null;
+  status: 'PUBLISHED' | 'SCHEDULED' | 'DRAFT' | 'REMOVED';
+  scheduledFor: string | null;
+  createdAt: string;
+  media: Array<{
+    id: string;
+    type: 'image' | 'video';
+    url: string;
+    alt: string;
+    aspectRatio: string | null;
+  }>;
+  _count?: {
+    comments: number;
+    likes: number;
+  };
+}
+
+function toPostItem(post: CreatedPost): PostItem {
+  return {
+    id: post.id,
+    authorId: post.authorId,
+    caption: post.caption,
+    category: post.category,
+    hashtags: post.hashtags,
+    location: post.location ?? undefined,
+    media: post.media.map((media) => ({
+      id: media.id,
+      type: media.type,
+      url: media.url,
+      alt: media.alt,
+      aspectRatio: media.aspectRatio as PostItem['media'][number]['aspectRatio'],
+    })),
+    likesCount: post._count?.likes ?? 0,
+    commentsCount: post._count?.comments ?? 0,
+    sharesCount: 0,
+    impressionsCount: 1,
+    createdAt: post.createdAt,
+    status: post.status.toLowerCase() as PostItem['status'],
+    scheduledFor: post.scheduledFor ?? undefined,
+  };
+}
+
 export function useToggleLikeMutation() {
   const dispatch = useAppDispatch();
   return useMutation({
@@ -39,9 +87,29 @@ export function useCreatePostMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (post: PostItem) => {
-      await new Promise((r) => setTimeout(r, 150));
-      dispatch(createPost(post));
-      return post;
+      const response = await fetch('/api/posts', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          caption: post.caption,
+          category: post.category,
+          location: post.location,
+          hashtags: post.hashtags,
+          media: post.media.map(({type, url, alt}) => ({type, url, alt})),
+        }),
+      });
+      const payload = (await response.json()) as {
+        post?: CreatedPost;
+        error?: string;
+      };
+
+      if (!response.ok || !payload.post) {
+        throw new Error(payload.error ?? 'Unable to publish post.');
+      }
+
+      const createdPost = toPostItem(payload.post);
+      dispatch(createPost(createdPost));
+      return createdPost;
     },
     onSuccess: (post) => {
       queryClient.invalidateQueries({queryKey: ['feed']});
@@ -49,6 +117,11 @@ export function useCreatePostMutation() {
         post.status === 'scheduled'
           ? 'Post scheduled in your content calendar'
           : 'Post published to your feed'
+      );
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof Error ? error.message : 'Unable to publish post.'
       );
     },
   });

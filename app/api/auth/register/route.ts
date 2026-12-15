@@ -38,6 +38,7 @@ export async function POST(request: Request) {
       username: result.data.username,
       email: result.data.email,
       passwordHash,
+      role: 'NORMAL_USER',
     },
     select: {id: true, email: true, name: true},
   });

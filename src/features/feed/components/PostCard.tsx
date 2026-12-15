@@ -31,6 +31,7 @@ import {selectCommentsByPost} from '@/src/store/selectors';
 import {openReportModal} from '@/src/store/slices/uiSlice';
 import {PostItem} from '@/src/types';
 import {formatCompactNumber, formatRelativeTime} from '@/src/utils/format';
+import {isGoogleDriveVideoUrl} from '@/src/lib/media';
 
 export function PostCard({post}: {post: PostItem}) {
   const dispatch = useAppDispatch();
@@ -297,11 +298,21 @@ export function PostCard({post}: {post: PostItem}) {
                   )}
                 >
                   {item.type === 'video' && item.url ? (
-                    <video
-                      src={item.url}
-                      controls
-                      className="h-44 sm:h-48 w-full object-cover"
-                    />
+                    isGoogleDriveVideoUrl(item.url) ? (
+                      <iframe
+                        src={item.url}
+                        title={item.alt}
+                        allow="autoplay; encrypted-media; picture-in-picture"
+                        allowFullScreen
+                        className="h-44 sm:h-48 w-full"
+                      />
+                    ) : (
+                      <video
+                        src={item.url}
+                        controls
+                        className="h-44 sm:h-48 w-full object-cover"
+                      />
+                    )
                   ) : (
                     <img
                       src={item.url}
@@ -321,11 +332,21 @@ export function PostCard({post}: {post: PostItem}) {
                   className="overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100 dark:border-slate-800 dark:bg-[#081022]"
                 >
                   {item.type === 'video' && item.url ? (
-                    <video
-                      src={item.url}
-                      controls
-                      className="h-56 w-full object-cover"
-                    />
+                    isGoogleDriveVideoUrl(item.url) ? (
+                      <iframe
+                        src={item.url}
+                        title={item.alt}
+                        allow="autoplay; encrypted-media; picture-in-picture"
+                        allowFullScreen
+                        className="h-56 w-full"
+                      />
+                    ) : (
+                      <video
+                        src={item.url}
+                        controls
+                        className="h-56 w-full object-cover"
+                      />
+                    )
                   ) : (
                     <img
                       src={item.url}
@@ -340,11 +361,21 @@ export function PostCard({post}: {post: PostItem}) {
           ) : (
             <div className="overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100 dark:border-slate-800 dark:bg-[#081022]">
               {post.media[0].type === 'video' && post.media[0].url ? (
-                <video
-                  src={post.media[0].url}
-                  controls
-                  className="max-h-[460px] w-full object-cover"
-                />
+                isGoogleDriveVideoUrl(post.media[0].url) ? (
+                  <iframe
+                    src={post.media[0].url}
+                    title={post.media[0].alt}
+                    allow="autoplay; encrypted-media; picture-in-picture"
+                    allowFullScreen
+                    className="aspect-video w-full"
+                  />
+                ) : (
+                  <video
+                    src={post.media[0].url}
+                    controls
+                    className="max-h-[460px] w-full object-cover"
+                  />
+                )
               ) : (
                 <img
                   src={post.media[0].url}

@@ -1,5 +1,4 @@
 import {createSlice, type PayloadAction} from '@reduxjs/toolkit';
-import {MOCK_COMMENTS, MOCK_POSTS} from '@/src/mock-data/social';
 import {CommentItem, FeedCategory, PostItem} from '@/src/types';
 
 interface FeedState {
@@ -13,11 +12,11 @@ interface FeedState {
 }
 
 const initialState: FeedState = {
-  posts: MOCK_POSTS,
-  commentsByPost: MOCK_COMMENTS,
-  likedPostIds: ['post_02'],
-  savedPostIds: ['post_01'],
-  joinedCommunityIds: ['comm_photo', 'comm_arch', 'comm_travel'],
+  posts: [],
+  commentsByPost: {},
+  likedPostIds: [],
+  savedPostIds: [],
+  joinedCommunityIds: [],
   dismissedSuggestedIds: [],
   activeCategory: 'all',
 };
@@ -26,6 +25,9 @@ export const feedSlice = createSlice({
   name: 'feed',
   initialState,
   reducers: {
+    hydratePosts(state, action: PayloadAction<PostItem[]>) {
+      state.posts = action.payload;
+    },
     setFeedCategory(state, action: PayloadAction<FeedCategory>) {
       state.activeCategory = action.payload;
     },
@@ -137,6 +139,7 @@ export const feedSlice = createSlice({
 });
 
 export const {
+  hydratePosts,
   setFeedCategory,
   toggleLikePost,
   toggleSavePost,

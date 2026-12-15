@@ -24,8 +24,10 @@ export const registerSchema = z
       .string()
       .min(8)
       .max(72)
-      .regex(/[a-z]/i)
-      .regex(/[0-9]/),
+      .regex(/[a-z]/)
+      .regex(/[A-Z]/)
+      .regex(/[0-9]/)
+      .regex(/[^A-Za-z0-9]/),
     confirmPassword: z.string(),
   })
   .refine((values) => values.password === values.confirmPassword, {

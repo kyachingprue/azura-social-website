@@ -27,6 +27,9 @@ User-specific reads remain dynamic and stream through Suspense boundaries.
 
 2. Copy `.env.example` to `.env.local` and fill in the required values.
 
+   Add your server-only ImgBB API key as `IMGBB_API_KEY` to enable image
+   uploads. The key is never sent to the browser.
+
 3. Apply the initial database migration:
 
    ```bash

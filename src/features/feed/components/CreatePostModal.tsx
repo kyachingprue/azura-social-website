@@ -1,7 +1,7 @@
 'use client';
 
 import {zodResolver} from '@hookform/resolvers/zod';
-import {ImagePlus, Trash2, UploadCloud} from 'lucide-react';
+import {Trash2, UploadCloud} from 'lucide-react';
 import {useCallback, useState} from 'react';
 import {useDropzone} from 'react-dropzone';
 import {useForm} from 'react-hook-form';
@@ -9,6 +9,7 @@ import {Button} from '@/src/components/ui/Button';
 import {Modal} from '@/src/components/ui/Modal';
 import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
 import {useCreatePostMutation} from '@/src/mutations';
+import {toGoogleDriveVideoUrl, uploadImage} from '@/src/lib/media';
 import {type CreatePostFormValues, createPostSchema} from '@/src/schemas';
 import {setCreatePostOpen} from '@/src/store/slices/uiSlice';
 import {PostMedia} from '@/src/types';
@@ -20,21 +21,6 @@ interface PreviewUpload {
   type: 'image' | 'video';
 }
 
-const SAMPLE_CURATED_IMAGES = [
-  {
-    label: 'Coastal Pavilion',
-    url: '/images/feed_coastal_architecture_1797269531975.jpg',
-  },
-  {
-    label: 'Tokyo Rain',
-    url: '/images/feed_tokyo_rain_1797269532235.jpg',
-  },
-  {
-    label: 'Cobalt Ceramics',
-    url: '/images/feed_studio_ceramics_1797269532939.jpg',
-  },
-];
-
 const createId = (prefix: string) => `${prefix}_${Date.now()}`;
 
 export function CreatePostModal() {
@@ -43,6 +29,8 @@ export function CreatePostModal() {
   const dispatch = useAppDispatch();
   const createMutation = useCreatePostMutation();
   const [previews, setPreviews] = useState<PreviewUpload[]>([]);
+  const [videoUrl, setVideoUrl] = useState('');
+  const [uploading, setUploading] = useState(false);
 
   const {
     register,
@@ -71,65 +59,81 @@ export function CreatePostModal() {
 
   const {getRootProps, getInputProps, isDragActive} = useDropzone({
     onDrop,
-    accept: {'image/*': [], 'video/*': []},
+    accept: {'image/*': []},
     maxFiles: 5,
   });
-
-  const addSampleImage = (url: string, label: string) => {
-    setPreviews((prev) => [
-      ...prev,
-      {id: createId('smp'), url, name: label, type: 'image'},
-    ]);
-  };
 
   const handleClose = () => {
     dispatch(setCreatePostOpen(false));
   };
 
   const onSubmit = async (values: CreatePostFormValues) => {
-    const mediaList: PostMedia[] =
-      previews.length > 0
-        ? previews.map((p, idx) => ({
-            id: `${createId('med')}_${idx}`,
-            type: p.type,
-            url: p.url,
-            alt: values.caption.slice(0, 80),
-            aspectRatio: '4:3',
-          }))
-        : [
-            {
-              id: createId('med_0'),
-              type: 'image',
-              url: '/images/feed_coastal_architecture_1797269531975.jpg',
+    setUploading(true);
+    try {
+      const normalizedVideoUrl = videoUrl.trim()
+        ? toGoogleDriveVideoUrl(videoUrl)
+        : null;
+      if (videoUrl.trim() && !normalizedVideoUrl) {
+        throw new Error('Enter a valid Google Drive video link.');
+      }
+
+      const uploadedImages = await Promise.all(
+        previews
+          .filter((preview) => preview.type === 'image')
+          .map(async (preview) => {
+            const response = await fetch(preview.url);
+            const blob = await response.blob();
+            const file = new File([blob], preview.name, {type: blob.type});
+            return uploadImage(file);
+          })
+      );
+      const mediaList: PostMedia[] = [
+        ...uploadedImages.map((url, idx) => ({
+          id: `${createId('med')}_${idx}`,
+          type: 'image' as const,
+          url,
+          alt: values.caption.slice(0, 80),
+          aspectRatio: '4:3' as const,
+        })),
+        ...(normalizedVideoUrl
+          ? [{
+              id: createId('video'),
+              type: 'video' as const,
+              url: normalizedVideoUrl,
               alt: values.caption.slice(0, 80),
-              aspectRatio: '4:3',
-            },
-          ];
+              aspectRatio: '16:9' as const,
+            }]
+          : []),
+      ];
 
     const parsedTags = (values.hashtags || '')
       .split(/[\s,]+/)
       .map((t) => t.replace(/^#/, '').trim())
       .filter(Boolean);
 
-    await createMutation.mutateAsync({
-      id: createId('post'),
-      authorId: currentUserId,
-      caption: values.caption,
-      category: values.category,
-      hashtags: parsedTags.length > 0 ? parsedTags : ['AzuraMoments'],
-      location: values.location || undefined,
-      media: mediaList,
-      likesCount: 0,
-      commentsCount: 0,
-      sharesCount: 0,
-      impressionsCount: 1,
-      createdAt: new Date().toISOString(),
-      status: 'published',
-    });
+      await createMutation.mutateAsync({
+        id: createId('post'),
+        authorId: currentUserId,
+        caption: values.caption,
+        category: values.category,
+        hashtags: parsedTags.length > 0 ? parsedTags : ['AzuraMoments'],
+        location: values.location || undefined,
+        media: mediaList,
+        likesCount: 0,
+        commentsCount: 0,
+        sharesCount: 0,
+        impressionsCount: 1,
+        createdAt: new Date().toISOString(),
+        status: 'published',
+      });
 
-    reset();
-    setPreviews([]);
-    handleClose();
+      reset();
+      setPreviews([]);
+      setVideoUrl('');
+      handleClose();
+    } finally {
+      setUploading(false);
+    }
   };
 
   return (
@@ -137,7 +141,7 @@ export function CreatePostModal() {
       open={open}
       onClose={handleClose}
       title="Create New Post"
-      description="Upload photos or short clips with frontend preview before publishing."
+      description="Upload photos to ImgBB or paste a Google Drive video link."
     >
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
         <div
@@ -151,28 +155,11 @@ export function CreatePostModal() {
           <input {...getInputProps()} />
           <UploadCloud className="h-7 w-7 text-blue-600 dark:text-cyan-400" />
           <p className="mt-2 text-sm font-medium text-slate-800 dark:text-slate-200">
-            Drop images or video here, or click to browse
+            Drop images here, or click to browse
           </p>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Supports multi-image carousels (up to 5 files)
+            Supports up to 5 images, 10 MB each
           </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            Quick add sample:
-          </span>
-          {SAMPLE_CURATED_IMAGES.map((sample) => (
-            <button
-              key={sample.label}
-              type="button"
-              onClick={() => addSampleImage(sample.url, sample.label)}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-[#132038] cursor-pointer"
-            >
-              <ImagePlus className="h-3 w-3 text-blue-600 dark:text-cyan-400" />
-              {sample.label}
-            </button>
-          ))}
         </div>
 
         {previews.length > 0 && (
@@ -182,19 +169,11 @@ export function CreatePostModal() {
                 key={item.id}
                 className="group relative aspect-square overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700"
               >
-                {item.type === 'video' ? (
-                  <video
-                    src={item.url}
-                    className="h-full w-full object-cover"
-                    muted
-                  />
-                ) : (
-                  <img
-                    src={item.url}
-                    alt={item.name}
-                    className="h-full w-full object-cover"
-                  />
-                )}
+                <img
+                  src={item.url}
+                  alt={item.name}
+                  className="h-full w-full object-cover"
+                />
                 <button
                   type="button"
                   onClick={() =>
@@ -209,6 +188,22 @@ export function CreatePostModal() {
             ))}
           </div>
         )}
+
+        <div>
+          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+            Google Drive video URL
+          </label>
+          <input
+            type="url"
+            value={videoUrl}
+            onChange={(event) => setVideoUrl(event.target.value)}
+            placeholder="https://drive.google.com/file/d/.../view"
+            className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#060D1B] dark:text-slate-100"
+          />
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Paste a share link and make sure the file is accessible to anyone with the link.
+          </p>
+        </div>
 
         <div>
           <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -269,8 +264,8 @@ export function CreatePostModal() {
           <Button variant="outline" onClick={handleClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={isSubmitting}>
-            Publish Post
+          <Button type="submit" disabled={isSubmitting || uploading || createMutation.isPending}>
+            {uploading ? 'Uploading...' : 'Publish Post'}
           </Button>
         </div>
       </form>

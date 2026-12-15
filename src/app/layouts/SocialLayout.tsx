@@ -8,7 +8,6 @@ import {
   Compass,
   Film,
   Home,
-  Menu,
   MessageCircle,
   Plus,
   Search,
@@ -22,9 +21,7 @@ import {
 import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
 import {Link, NavLink, useLocation, useNavigate} from 'react-router-dom';
 import {BrandMark} from '@/src/components/shared/BrandMark';
-import {RoleSwitcher} from '@/src/components/shared/RoleSwitcher';
 import {ThemeToggle} from '@/src/components/shared/ThemeToggle';
-import {VerifiedBadge} from '@/src/components/shared/VerifiedBadge';
 import {Avatar} from '@/src/components/ui/Avatar';
 import {COMMUNITY_SPACES, ROLE_METADATA} from '@/src/constants';
 import {CreatePostModal} from '@/src/features/feed/components/CreatePostModal';
@@ -103,14 +100,6 @@ export function SocialLayout({children}: {children: ReactNode}) {
       document.removeEventListener('mousedown', onClickOutside);
     };
   }, []);
-
-  const topNavItems = [
-    {label: 'Home', path: '/', icon: Home, count: 0},
-    {label: 'Explore', path: '/explore', icon: Compass, count: 0},
-    {label: 'Reels', path: '/reels', icon: Film, count: 0},
-    {label: 'Notifications', path: '/notifications', icon: Bell, count: unreadNotifications},
-    {label: 'Messages', path: '/messages', icon: MessageCircle, count: unreadMessages},
-  ];
 
   const mobileTabs = [
     {label: 'Home', path: '/', icon: Home},
@@ -425,81 +414,23 @@ export function SocialLayout({children}: {children: ReactNode}) {
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 dark:bg-[#050A17] dark:text-slate-100">
-      {/* Full-Width Top Header Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-md dark:border-slate-800/80 dark:bg-[#081022]/95">
-        <div className="mx-auto flex h-14 sm:h-16 max-w-[1440px] items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6">
-          {/* Left Zone: Mobile Menu Toggle + Brand */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation menu"
-              className="md:hidden flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#0D172B] dark:text-slate-200 dark:hover:bg-[#172847] cursor-pointer transition-colors"
-            >
-              <Menu className="h-4.5 w-4.5" />
-            </button>
+        <div className="mx-auto flex h-14 sm:h-16 max-w-[1440px] items-center gap-3 px-3 sm:px-6">
+          <div className="shrink-0">
             <BrandMark to="/" />
           </div>
 
-          {/* Center Zone: Clean Horizontal Navigation Tabs (Desktop 1024px+) */}
-          <nav
-            aria-label="Primary top navigation"
-            className="hidden lg:flex items-center gap-1 xl:gap-2"
-          >
-            {topNavItems.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={item.path}
-                  to={item.path}
-                  end={item.path === '/'}
-                  onClick={() => {
-                    if (item.path === '/' && activeCategory === 'saved') {
-                      dispatch(setFeedCategory('all'));
-                    }
-                  }}
-                  className={({isActive}) =>
-                    cn(
-                      'relative inline-flex h-16 items-center gap-2 px-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0',
-                      isActive && !isSavedView
-                        ? 'text-blue-600 dark:text-cyan-400 font-semibold'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-cyan-300'
-                    )
-                  }
-                >
-                  {({isActive}) => (
-                    <>
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span>{item.label}</span>
-                      {item.count > 0 && (
-                        <span className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-blue-600 px-1 font-mono text-[10px] font-bold text-white tabular-nums">
-                          {item.count}
-                        </span>
-                      )}
-                      {isActive && !isSavedView && (
-                        <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-blue-600 dark:bg-cyan-400" />
-                      )}
-                    </>
-                  )}
-                </NavLink>
-              );
-            })}
-          </nav>
-
-          {/* Right Zone: Search, Role, Theme, Profile */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            <div ref={searchContainerRef} className="hidden md:block relative w-40 lg:w-52 xl:w-64">
+          <div className="flex min-w-0 flex-1 justify-center">
+            <div ref={searchContainerRef} className="relative hidden w-full max-w-xl md:block">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   setSearchFocused(false);
-                  if (location.pathname !== '/explore') {
-                    navigate('/explore');
-                  }
+                  if (location.pathname !== '/explore') navigate('/explore');
                 }}
-                className="flex relative items-center"
+                className="relative flex items-center"
               >
-                <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400" />
+                <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
                 <input
                   ref={searchInputRef}
                   type="search"
@@ -511,21 +442,21 @@ export function SocialLayout({children}: {children: ReactNode}) {
                   }}
                   placeholder="Search Azura..."
                   aria-label="Search Azura Social"
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-100/80 pl-8 pr-3 xl:pr-11 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-[#0D172B] dark:text-slate-100 dark:focus:border-cyan-500 dark:focus:bg-[#0B1426]"
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-slate-100/80 pl-10 pr-12 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-[#0D172B] dark:text-slate-100 dark:focus:border-cyan-500 dark:focus:bg-[#0B1426]"
                 />
-                <kbd className="pointer-events-none absolute right-2 hidden xl:inline-flex items-center rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-500 dark:border-slate-700 dark:bg-[#081022] dark:text-slate-400">
+                <kbd className="pointer-events-none absolute right-2 hidden items-center rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500 xl:inline-flex dark:border-slate-700 dark:bg-[#081022] dark:text-slate-400">
                   ⌘K
                 </kbd>
               </form>
 
               {searchFocused && (
-                <div className="absolute right-0 top-11 z-40 w-72 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-800 dark:bg-[#0D182E]">
+                <div className="absolute left-0 right-0 top-12 z-40 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-800 dark:bg-[#0D182E]">
                   <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     {searchQuery.trim() ? 'Matching People' : 'Discover People'}
                   </p>
                   {matchingPeople.length === 0 ? (
                     <p className="px-2 py-2 text-xs text-slate-500 dark:text-slate-400">
-                      No matching people — press Enter to search posts.
+                      No matching people.
                     </p>
                   ) : (
                     <div className="space-y-0.5">
@@ -537,23 +468,13 @@ export function SocialLayout({children}: {children: ReactNode}) {
                             setSearchFocused(false);
                             navigate(`/profile/${person.id}`);
                           }}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-[#172847] transition-colors cursor-pointer group"
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-[#172847]"
                         >
-                          <Avatar
-                            name={person.displayName}
-                            src={person.avatarUrl}
-                            size="xs"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1">
-                              <span className="truncate text-xs font-semibold text-slate-900 group-hover:text-blue-600 dark:text-slate-100 dark:group-hover:text-cyan-300">
-                                {person.displayName}
-                              </span>
-                              <VerifiedBadge
-                                role={person.role}
-                                isVerified={person.isVerified}
-                              />
-                            </div>
+                          <Avatar name={person.displayName} src={person.avatarUrl} size="xs" />
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              {person.displayName}
+                            </p>
                             <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                               @{person.username}
                             </p>
@@ -562,79 +483,46 @@ export function SocialLayout({children}: {children: ReactNode}) {
                       ))}
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchFocused(false);
-                      navigate('/explore');
-                    }}
-                    className="mt-1.5 flex w-full items-center justify-between rounded-xl border-t border-slate-100 px-2 pt-2 pb-1 text-xs font-semibold text-blue-600 hover:underline dark:border-slate-800 dark:text-cyan-400 cursor-pointer"
-                  >
-                    <span>Explore all posts & hashtags</span>
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
                 </div>
               )}
             </div>
+          </div>
 
-            {/* Small screen quick create & console links */}
-            <button
-              type="button"
-              onClick={() => dispatch(setCreatePostOpen(true))}
-              aria-label="Create new post"
-              className="md:hidden flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-blue-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#0D172B] dark:text-cyan-400 dark:hover:bg-[#172847] cursor-pointer transition-colors"
-            >
-              <Plus className="h-4.5 w-4.5" />
-            </button>
-
-            {currentUser?.role === UserRole.BUSINESS_ACCOUNT && (
-              <Link
-                to="/business"
-                className="md:hidden inline-flex h-9 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-blue-700 dark:border-cyan-800 dark:bg-blue-950/50 dark:text-cyan-300 whitespace-nowrap"
-              >
-                <Briefcase className="h-3.5 w-3.5" />
-                <span className="hidden min-[400px]:inline">Suite</span>
-              </Link>
-            )}
-            {currentUser?.role === UserRole.MODERATOR && (
-              <Link
-                to="/moderator"
-                className="md:hidden inline-flex h-9 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-blue-700 dark:border-cyan-800 dark:bg-blue-950/50 dark:text-cyan-300 whitespace-nowrap"
-              >
-                <ShieldAlert className="h-3.5 w-3.5" />
-                <span className="hidden min-[400px]:inline">Mod</span>
-              </Link>
-            )}
-            {currentUser?.role === UserRole.ADMIN && (
-              <Link
-                to="/admin"
-                className="md:hidden inline-flex h-9 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-blue-700 dark:border-cyan-800 dark:bg-blue-950/50 dark:text-cyan-300 whitespace-nowrap"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span className="hidden min-[400px]:inline">Admin</span>
-              </Link>
-            )}
-
-            <RoleSwitcher />
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <ThemeToggle compact />
-
+            <Link
+              to="/messages"
+              aria-label="Messages"
+              className="relative grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#0D172B] dark:text-slate-300"
+            >
+              <MessageCircle className="h-4.5 w-4.5" />
+              {unreadMessages > 0 && (
+                <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white">
+                  {unreadMessages}
+                </span>
+              )}
+            </Link>
+            <Link
+              to="/notifications"
+              aria-label="Notifications"
+              className="relative grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#0D172B] dark:text-slate-300"
+            >
+              <Bell className="h-4.5 w-4.5" />
+              {unreadNotifications > 0 && (
+                <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white">
+                  {unreadNotifications}
+                </span>
+              )}
+            </Link>
             {currentUser && (
               <Link
                 to="/profile"
-                className="hidden sm:inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 lg:px-2.5 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#0D172B] dark:hover:bg-[#172847] transition-colors shrink-0"
+                className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#0D172B] dark:hover:bg-[#172847]"
               >
-                <Avatar
-                  name={currentUser.displayName}
-                  src={currentUser.avatarUrl}
-                  size="xs"
-                />
-                <span className="hidden lg:inline max-w-[110px] truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                <Avatar name={currentUser.displayName} src={currentUser.avatarUrl} size="xs" />
+                <span className="hidden max-w-[110px] truncate text-xs font-semibold text-slate-900 lg:inline dark:text-slate-100">
                   {currentUser.displayName}
                 </span>
-                <VerifiedBadge
-                  role={currentUser.role}
-                  isVerified={currentUser.isVerified}
-                />
               </Link>
             )}
           </div>

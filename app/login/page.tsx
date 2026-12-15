@@ -1,5 +1,5 @@
 import {Suspense} from 'react';
-import {LoginPage} from '@/src/features/auth/LoginPage';
+import {LoginPage} from '@/src/features/auth/login/LoginPage';
 
 export default function LoginRoute() {
   return (

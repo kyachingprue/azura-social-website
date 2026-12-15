@@ -30,6 +30,7 @@ import {
 import {type ChangeEvent, useCallback, useMemo, useRef, useState} from 'react';
 import {useDropzone} from 'react-dropzone';
 import {useForm, useWatch} from 'react-hook-form';
+import {useSession} from 'next-auth/react';
 import {Link, useNavigate, useParams} from 'react-router-dom';
 import {toast} from 'sonner';
 import {VerifiedBadge} from '@/src/components/shared/VerifiedBadge';
@@ -41,6 +42,7 @@ import {PostCard} from '@/src/features/feed/components/PostCard';
 import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
 import {useDocumentMeta} from '@/src/hooks/useDocumentMeta';
 import {cn} from '@/src/lib/cn';
+import {uploadImage} from '@/src/lib/media';
 import {type EditProfileFormValues, editProfileSchema} from '@/src/schemas';
 import {
   blockUser,
@@ -63,27 +65,13 @@ const GENDER_OPTIONS = [
   'Other',
 ];
 
-function readImageAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) {
-      reject(new Error('Please select an image file (JPG, PNG, WEBP).'));
-      return;
-    }
-    if (file.size > 8 * 1024 * 1024) {
-      reject(new Error('Image size must be under 8 MB.'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('Unable to read image file.'));
-      }
-    };
-    reader.onerror = () => reject(new Error('Failed to load image preview.'));
-    reader.readAsDataURL(file);
-  });
+function validateProfileImage(file: File) {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please select an image file (JPG, PNG, WEBP).');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('Image size must be 10 MB or less.');
+  }
 }
 
 function normalizeWebsiteHref(url: string): string {
@@ -93,11 +81,13 @@ function normalizeWebsiteHref(url: string): string {
 }
 
 export function ProfilePage() {
+  const {status: sessionStatus} = useSession();
   const {userId: routeUserId} = useParams<{userId?: string}>();
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
 
   const users = useAppSelector((s) => s.auth.users);
+  const hydrationStatus = useAppSelector((s) => s.auth.hydrationStatus);
   const currentUserId = useAppSelector((s) => s.auth.currentUserId);
   const followingIds = useAppSelector((s) => s.auth.followingIds);
   const followingGraph = useAppSelector((s) => s.auth.followingGraph);
@@ -126,6 +116,7 @@ export function ProfilePage() {
 
   const [draftAvatarUrl, setDraftAvatarUrl] = useState<string | undefined>(user?.avatarUrl);
   const [draftCoverUrl, setDraftCoverUrl] = useState<string | undefined>(user?.coverUrl);
+  const [uploadingImage, setUploadingImage] = useState(false);
 
   const quickCoverInputRef = useRef<HTMLInputElement>(null);
   const quickAvatarInputRef = useRef<HTMLInputElement>(null);
@@ -136,7 +127,7 @@ export function ProfilePage() {
     handleSubmit,
     reset,
     control,
-    formState: {errors},
+    formState: {errors, isSubmitting},
   } = useForm<EditProfileFormValues>({
     resolver: zodResolver(editProfileSchema),
     defaultValues: {
@@ -182,11 +173,14 @@ export function ProfilePage() {
     const file = acceptedFiles[0];
     if (!file) return;
     try {
-      const dataUrl = await readImageAsDataUrl(file);
-      setDraftCoverUrl(dataUrl);
-      toast.success('Cover preview ready — save to apply');
+      validateProfileImage(file);
+      setUploadingImage(true);
+      setDraftCoverUrl(await uploadImage(file));
+      toast.success('Cover photo uploaded');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Invalid cover image');
+    } finally {
+      setUploadingImage(false);
     }
   }, []);
 
@@ -224,6 +218,38 @@ export function ProfilePage() {
       (person) => person.id !== currentUserId && followingIds.includes(person.id)
     );
   }, [user, isOwnProfile, userFollowersList, currentUserId, followingIds]);
+
+  if (
+    sessionStatus === 'loading' ||
+    hydrationStatus === 'idle' ||
+    hydrationStatus === 'loading'
+  ) {
+    return (
+      <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
+        <div className="animate-pulse space-y-4">
+          <div className="h-56 rounded-2xl bg-slate-200 dark:bg-slate-800" />
+          <div className="h-24 rounded-2xl bg-slate-200 dark:bg-slate-800" />
+        </div>
+      </div>
+    );
+  }
+
+  if (hydrationStatus === 'error') {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-12">
+        <EmptyState
+          icon={UserIcon}
+          title="Unable to load profile"
+          description="Your account data could not be loaded. Refresh the page and try again."
+          action={
+            <Button onClick={() => window.location.reload()}>
+              Reload page
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
 
   if (!user) {
     return (
@@ -303,7 +329,18 @@ export function ProfilePage() {
     e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await readImageAsDataUrl(file);
+      validateProfileImage(file);
+      setUploadingImage(true);
+      const url = await uploadImage(file);
+      const response = await fetch('/api/users/me', {
+        method: 'PATCH',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({coverImage: url}),
+      });
+      const payload = (await response.json()) as {error?: string};
+      if (!response.ok) {
+        throw new Error(payload.error ?? 'Unable to save cover photo.');
+      }
       dispatch(
         updateCurrentProfile({
           displayName: user.displayName,
@@ -311,12 +348,14 @@ export function ProfilePage() {
           bio: user.bio,
           location: user.location,
           website: user.website,
-          coverUrl: dataUrl,
+          coverUrl: url,
         })
       );
       toast.success('Cover photo updated');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to upload cover photo');
+    } finally {
+      setUploadingImage(false);
     }
   };
 
@@ -325,7 +364,18 @@ export function ProfilePage() {
     e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await readImageAsDataUrl(file);
+      validateProfileImage(file);
+      setUploadingImage(true);
+      const url = await uploadImage(file);
+      const response = await fetch('/api/users/me', {
+        method: 'PATCH',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({image: url}),
+      });
+      const payload = (await response.json()) as {error?: string};
+      if (!response.ok) {
+        throw new Error(payload.error ?? 'Unable to save profile photo.');
+      }
       dispatch(
         updateCurrentProfile({
           displayName: user.displayName,
@@ -333,12 +383,14 @@ export function ProfilePage() {
           bio: user.bio,
           location: user.location,
           website: user.website,
-          avatarUrl: dataUrl,
+          avatarUrl: url,
         })
       );
       toast.success('Profile photo updated');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to upload profile photo');
+    } finally {
+      setUploadingImage(false);
     }
   };
 
@@ -347,35 +399,61 @@ export function ProfilePage() {
     e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await readImageAsDataUrl(file);
-      setDraftAvatarUrl(dataUrl);
-      toast.success('Profile photo preview ready');
+      validateProfileImage(file);
+      setUploadingImage(true);
+      setDraftAvatarUrl(await uploadImage(file));
+      toast.success('Profile photo uploaded');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load profile photo');
+    } finally {
+      setUploadingImage(false);
     }
   };
 
-  const onSaveProfile = (values: EditProfileFormValues) => {
-    dispatch(
-      updateCurrentProfile({
-        displayName: values.displayName.trim(),
-        username: values.username.trim(),
-        bio: values.bio.trim(),
-        work: values.work?.trim() || undefined,
-        companyName: values.companyName?.trim() || undefined,
-        address: values.address?.trim() || undefined,
-        location: values.location?.trim() || undefined,
-        school: values.school?.trim() || undefined,
-        college: values.college?.trim() || undefined,
-        university: values.university?.trim() || undefined,
-        gender: values.gender?.trim() || undefined,
-        website: values.website?.trim() || undefined,
-        avatarUrl: draftAvatarUrl,
-        coverUrl: draftCoverUrl,
-      })
-    );
-    setEditOpen(false);
-    toast.success('Profile details updated');
+  const onSaveProfile = async (values: EditProfileFormValues) => {
+    setUploadingImage(true);
+    try {
+      const response = await fetch('/api/users/me', {
+        method: 'PATCH',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          name: values.displayName.trim(),
+          username: values.username.trim(),
+          bio: values.bio.trim(),
+          location: values.location?.trim() || undefined,
+          website: values.website?.trim() || undefined,
+          image: draftAvatarUrl ?? null,
+          coverImage: draftCoverUrl ?? null,
+        }),
+      });
+      const payload = (await response.json()) as {error?: string};
+      if (!response.ok) throw new Error(payload.error ?? 'Unable to save profile.');
+
+      dispatch(
+        updateCurrentProfile({
+          displayName: values.displayName.trim(),
+          username: values.username.trim(),
+          bio: values.bio.trim(),
+          work: values.work?.trim() || undefined,
+          companyName: values.companyName?.trim() || undefined,
+          address: values.address?.trim() || undefined,
+          location: values.location?.trim() || undefined,
+          school: values.school?.trim() || undefined,
+          college: values.college?.trim() || undefined,
+          university: values.university?.trim() || undefined,
+          gender: values.gender?.trim() || undefined,
+          website: values.website?.trim() || undefined,
+          avatarUrl: draftAvatarUrl,
+          coverUrl: draftCoverUrl,
+        })
+      );
+      setEditOpen(false);
+      toast.success('Profile details updated');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to save profile.');
+    } finally {
+      setUploadingImage(false);
+    }
   };
 
   const tabContent =
@@ -459,7 +537,7 @@ export function ProfilePage() {
 
       {/* Cover + Profile Summary */}
       <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800/80 dark:bg-[#0B1426]">
-        <div className="group relative h-44 sm:h-56 bg-gradient-to-r from-blue-700 to-cyan-600">
+        <div className="group relative h-44 sm:h-72 bg-gradient-to-r from-blue-700 to-cyan-600">
           {user.coverUrl && (
             <img
               src={user.coverUrl}
@@ -473,6 +551,7 @@ export function ProfilePage() {
             <button
               type="button"
               onClick={() => quickCoverInputRef.current?.click()}
+              disabled={uploadingImage}
               className="absolute right-3 bottom-3 inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-slate-950/70 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm hover:bg-slate-950/90 transition-colors cursor-pointer"
             >
               <Camera className="h-3.5 w-3.5 text-cyan-300" />
@@ -482,21 +561,22 @@ export function ProfilePage() {
         </div>
 
         <div className="px-5 pb-6">
-          <div className="-mt-11 flex flex-wrap items-end justify-between gap-4">
+          <div className="-mt-16 flex flex-wrap items-end justify-between gap-4 sm:-mt-20">
             <div className="relative">
               <Avatar
                 name={user.displayName}
                 src={user.avatarUrl}
-                size="xl"
-                className="rounded-full ring-4 ring-white dark:ring-[#0B1426]"
+                size="2xl"
+                className="rounded-full ring-4 ring-white shadow-lg dark:ring-[#0B1426]"
               />
               {isOwnProfile && (
                 <button
                   type="button"
                   onClick={() => quickAvatarInputRef.current?.click()}
+                  disabled={uploadingImage}
                   aria-label="Upload profile photo"
                   title="Change profile photo"
-                  className="absolute right-0 bottom-0 flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-blue-600 text-white shadow-sm hover:bg-blue-700 dark:border-[#0B1426] cursor-pointer transition-colors"
+                  className="absolute right-1 bottom-1 flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-blue-600 text-white shadow-sm hover:bg-blue-700 dark:border-[#0B1426] cursor-pointer transition-colors"
                 >
                   <Camera className="h-3.5 w-3.5" />
                 </button>
@@ -961,6 +1041,7 @@ export function ProfilePage() {
                     size="sm"
                     variant="outline"
                     onClick={() => modalAvatarInputRef.current?.click()}
+                    disabled={uploadingImage}
                   >
                     <Camera className="h-3.5 w-3.5" />
                     Upload Photo
@@ -1161,7 +1242,9 @@ export function ProfilePage() {
               <Button variant="outline" onClick={() => setEditOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit">Save Changes</Button>
+              <Button type="submit" disabled={isSubmitting || uploadingImage}>
+                {uploadingImage ? 'Uploading...' : 'Save Changes'}
+              </Button>
             </div>
           </form>
         </Modal>

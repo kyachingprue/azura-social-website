@@ -9,8 +9,9 @@ import {z} from 'zod';
 import {prisma} from '@/src/lib/prisma';
 
 const dev = process.env.NODE_ENV !== 'production';
-const hostname = process.env.HOSTNAME ?? 'localhost';
+const hostname = process.env.HOST ?? '0.0.0.0';
 const port = Number(process.env.PORT ?? 3000);
+const appUrl = process.env.APP_URL ?? `http://localhost:${port}`;
 const app = next({dev, hostname, port});
 const handle = app.getRequestHandler();
 const devLockPath = join(process.cwd(), '.next', 'dev', 'lock');
@@ -38,7 +39,7 @@ function isProcessRunning(pid: number) {
 
 async function isAzuraServerReady() {
   try {
-    const response = await fetch(`http://${hostname}:${port}/login`, {
+    const response = await fetch(`http://localhost:${port}/login`, {
       signal: AbortSignal.timeout(1_500),
     });
     return response.ok && response.headers.get('x-powered-by') === 'Next.js';
@@ -59,7 +60,7 @@ async function prepareDevelopmentServer() {
 
   if (lock?.pid && isProcessRunning(lock.pid)) {
     if (await isAzuraServerReady()) {
-      console.log(`Azura Social is already running at http://${hostname}:${port}`);
+      console.log(`Azura Social is already running at ${appUrl}`);
       process.exit(0);
     }
 
@@ -88,7 +89,7 @@ async function main() {
 
   const io = new Server(server, {
     cors: {
-      origin: process.env.APP_URL ?? `http://${hostname}:${port}`,
+      origin: appUrl,
       credentials: true,
     },
   });
@@ -172,8 +173,11 @@ async function main() {
   });
 
   server.listen(port, hostname, () => {
-    console.log(`Azura Social ready at http://${hostname}:${port}`);
+    console.log(`Azura Social ready at ${appUrl}`);
   });
 }
 
-void main();
+void main().catch((error) => {
+  console.error('Azura Social failed to start.', error);
+  process.exitCode = 1;
+});

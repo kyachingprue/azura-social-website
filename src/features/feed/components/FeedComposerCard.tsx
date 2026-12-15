@@ -13,6 +13,11 @@ import {toast} from 'sonner';
 import {Avatar} from '@/src/components/ui/Avatar';
 import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
 import {useCreatePostMutation} from '@/src/mutations';
+import {
+  isGoogleDriveVideoUrl,
+  toGoogleDriveVideoUrl,
+  uploadImage,
+} from '@/src/lib/media';
 import {selectCurrentUser} from '@/src/store/selectors';
 import {setCreatePostOpen} from '@/src/store/slices/uiSlice';
 import {FeedCategory, PostMedia} from '@/src/types';
@@ -29,10 +34,13 @@ export function FeedComposerCard() {
   const [category, setCategory] = useState<ComposerCategory>('photography');
   const [location, setLocation] = useState('');
   const [showExtras, setShowExtras] = useState(false);
+  const [showVideoUrl, setShowVideoUrl] = useState(false);
+  const [videoUrl, setVideoUrl] = useState('');
   const [attachedMedia, setAttachedMedia] = useState<{
     url: string;
     type: 'image' | 'video';
     name: string;
+    file?: File;
   } | null>(null);
 
   const firstName = currentUser?.displayName.split(' ')[0] || 'there';
@@ -40,12 +48,18 @@ export function FeedComposerCard() {
   const handleFileSelect = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const isVideo = file.type.startsWith('video/');
+    if (!file.type.startsWith('image/')) {
+      toast.error('Choose an image file.');
+      return;
+    }
     setAttachedMedia({
       url: URL.createObjectURL(file),
-      type: isVideo ? 'video' : 'image',
+      type: 'image',
       name: file.name,
+      file,
     });
+    setVideoUrl('');
+    setShowVideoUrl(false);
     e.target.value = '';
   };
 
@@ -56,17 +70,48 @@ export function FeedComposerCard() {
       return;
     }
 
-    const media: PostMedia[] = attachedMedia
-      ? [
-          {
-            id: `med_${Date.now()}`,
-            type: attachedMedia.type,
-            url: attachedMedia.url,
-            alt: trimmed.slice(0, 80) || attachedMedia.name,
-            aspectRatio: '16:9',
-          },
-        ]
-      : [];
+    const normalizedVideoUrl = videoUrl.trim()
+      ? toGoogleDriveVideoUrl(videoUrl)
+      : null;
+    if (videoUrl.trim() && !normalizedVideoUrl) {
+      toast.error('Enter a valid Google Drive video link.');
+      return;
+    }
+
+    let mediaUrl = normalizedVideoUrl;
+    if (attachedMedia?.file) {
+      try {
+        mediaUrl = await uploadImage(attachedMedia.file);
+      } catch (error) {
+        toast.error(
+          error instanceof Error ? error.message : 'Image upload failed.'
+        );
+        return;
+      }
+    }
+
+    const media: PostMedia[] =
+      attachedMedia && mediaUrl
+        ? [
+            {
+              id: `med_${Date.now()}`,
+              type: attachedMedia.type,
+              url: mediaUrl,
+              alt: trimmed.slice(0, 80) || attachedMedia.name,
+              aspectRatio: '16:9',
+            },
+          ]
+        : normalizedVideoUrl
+          ? [
+              {
+                id: `med_${Date.now()}`,
+                type: 'video',
+                url: normalizedVideoUrl,
+                alt: trimmed.slice(0, 80) || 'Google Drive video',
+                aspectRatio: '16:9',
+              },
+            ]
+          : [];
 
     const extractedTags = (trimmed.match(/#[a-zA-Z0-9_]+/g) || []).map((t) =>
       t.slice(1)
@@ -91,7 +136,9 @@ export function FeedComposerCard() {
     setCaption('');
     setLocation('');
     setAttachedMedia(null);
+    setVideoUrl('');
     setShowExtras(false);
+    setShowVideoUrl(false);
   };
 
   return (
@@ -117,11 +164,21 @@ export function FeedComposerCard() {
           {attachedMedia && (
             <div className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
               {attachedMedia.type === 'video' ? (
-                <video
-                  src={attachedMedia.url}
-                  controls
-                  className="max-h-56 w-full object-cover"
-                />
+                isGoogleDriveVideoUrl(attachedMedia.url) ? (
+                  <iframe
+                    src={attachedMedia.url}
+                    title={attachedMedia.name}
+                    allow="autoplay; encrypted-media; picture-in-picture"
+                    allowFullScreen
+                    className="aspect-video w-full"
+                  />
+                ) : (
+                  <video
+                    src={attachedMedia.url}
+                    controls
+                    className="max-h-56 w-full object-cover"
+                  />
+                )
               ) : (
                 <img
                   src={attachedMedia.url}
@@ -163,10 +220,28 @@ export function FeedComposerCard() {
             </div>
           )}
 
+          {showVideoUrl && (
+            <div>
+              <input
+                type="url"
+                value={videoUrl}
+                onChange={(event) => {
+                  setVideoUrl(event.target.value);
+                  setAttachedMedia(null);
+                }}
+                placeholder="Paste a Google Drive video link"
+                className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#081022] dark:text-slate-100"
+              />
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                Make sure the Drive file is available to anyone with the link.
+              </p>
+            </div>
+          )}
+
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*,video/*"
+            accept="image/*"
             onChange={handleFileSelect}
             className="hidden"
           />
@@ -189,12 +264,7 @@ export function FeedComposerCard() {
 
               <button
                 type="button"
-                onClick={() => {
-                  if (fileInputRef.current) {
-                    fileInputRef.current.accept = 'video/*';
-                    fileInputRef.current.click();
-                  }
-                }}
+                onClick={() => setShowVideoUrl((visible) => !visible)}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#172847] dark:hover:text-cyan-300 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Video className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
