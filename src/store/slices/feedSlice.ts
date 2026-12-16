@@ -31,18 +31,23 @@ export const feedSlice = createSlice({
     setFeedCategory(state, action: PayloadAction<FeedCategory>) {
       state.activeCategory = action.payload;
     },
-    toggleLikePost(state, action: PayloadAction<string>) {
-      const postId = action.payload;
+    setPostLikeState(
+      state,
+      action: PayloadAction<{postId: string; liked: boolean}>
+    ) {
+      const {postId, liked} = action.payload;
       const post = state.posts.find((p) => p.id === postId);
-      if (!post) return;
-      const liked = state.likedPostIds.includes(postId);
-      if (liked) {
-        state.likedPostIds = state.likedPostIds.filter((id) => id !== postId);
-        post.likesCount = Math.max(0, post.likesCount - 1);
-      } else {
+      const wasLiked = state.likedPostIds.includes(postId);
+      if (liked && !wasLiked) {
         state.likedPostIds.push(postId);
-        post.likesCount += 1;
+        if (post) post.likesCount += 1;
+      } else if (!liked && wasLiked) {
+        state.likedPostIds = state.likedPostIds.filter((id) => id !== postId);
+        if (post) post.likesCount = Math.max(0, post.likesCount - 1);
       }
+    },
+    setLikedPostIds(state, action: PayloadAction<string[]>) {
+      state.likedPostIds = action.payload;
     },
     toggleSavePost(state, action: PayloadAction<string>) {
       const postId = action.payload;
@@ -84,26 +89,9 @@ export const feedSlice = createSlice({
         post.status = 'published';
       }
     },
-    addComment(
-      state,
-      action: PayloadAction<{
-        postId: string;
-        authorId: string;
-        body: string;
-        parentId?: string;
-      }>
-    ) {
-      const {postId, authorId, body, parentId} = action.payload;
-      const newComment: CommentItem = {
-        id: `cmt_${Date.now()}`,
-        postId,
-        authorId,
-        body,
-        createdAt: new Date().toISOString(),
-        likesCount: 0,
-        parentId,
-        replies: [],
-      };
+    addComment(state, action: PayloadAction<CommentItem>) {
+      const newComment = action.payload;
+      const {postId, parentId} = newComment;
       if (!state.commentsByPost[postId]) {
         state.commentsByPost[postId] = [];
       }
@@ -141,7 +129,8 @@ export const feedSlice = createSlice({
 export const {
   hydratePosts,
   setFeedCategory,
-  toggleLikePost,
+  setPostLikeState,
+  setLikedPostIds,
   toggleSavePost,
   incrementSharePost,
   createPost,

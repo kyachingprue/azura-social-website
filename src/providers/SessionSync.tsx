@@ -10,7 +10,7 @@ import {
   hydrateSession,
   startSessionHydration,
 } from '@/src/store/slices/authSlice';
-import {hydratePosts} from '@/src/store/slices/feedSlice';
+import {hydratePosts, setLikedPostIds} from '@/src/store/slices/feedSlice';
 import {
   AccountStatus,
   type PostItem,
@@ -229,7 +229,10 @@ export function SessionSync() {
     const loadPosts = async () => {
       const response = await fetch('/api/posts');
       if (!response.ok) throw new Error('Unable to load posts.');
-      const {posts} = (await response.json()) as {posts: DatabasePost[]};
+      const {posts, likedPostIds} = (await response.json()) as {
+        posts: DatabasePost[];
+        likedPostIds: string[];
+      };
 
       const authors = posts
         .map((post) => post.author)
@@ -241,6 +244,7 @@ export function SessionSync() {
 
       dispatch(addUsers(authors));
       dispatch(hydratePosts(posts.map(toPostItem)));
+      dispatch(setLikedPostIds(likedPostIds));
     };
 
     void loadPosts().catch((error) => {

@@ -9,8 +9,19 @@ import {
   resolveReport,
   setSubscriptionPlan,
 } from '@/src/store/slices/dashboardSlice';
-import {addComment, createPost, toggleLikePost, toggleSavePost} from '@/src/store/slices/feedSlice';
-import {BusinessCampaign, ModerationActionLog, PostItem, ReportStatus} from '@/src/types';
+import {
+  addComment,
+  createPost,
+  setPostLikeState,
+  toggleSavePost,
+} from '@/src/store/slices/feedSlice';
+import {
+  BusinessCampaign,
+  CommentItem,
+  ModerationActionLog,
+  PostItem,
+  ReportStatus,
+} from '@/src/types';
 
 interface CreatedPost {
   id: string;
@@ -62,10 +73,34 @@ function toPostItem(post: CreatedPost): PostItem {
 
 export function useToggleLikeMutation() {
   const dispatch = useAppDispatch();
+  const likedPostIds = useAppSelector((state) => state.feed.likedPostIds);
   return useMutation({
     mutationFn: async (postId: string) => {
-      dispatch(toggleLikePost(postId));
-      return postId;
+      const wasLiked = likedPostIds.includes(postId);
+      const liked = !wasLiked;
+      dispatch(setPostLikeState({postId, liked}));
+
+      try {
+        const response = await fetch(`/api/posts/${postId}/like`, {
+          method: liked ? 'POST' : 'DELETE',
+        });
+        const payload = await readJsonResponse<{
+          liked?: boolean;
+          error?: string;
+        }>(response, 'Post like update');
+        if (!response.ok || payload.liked !== liked) {
+          throw new Error(payload.error ?? 'Unable to update post like status.');
+        }
+        return postId;
+      } catch (error) {
+        dispatch(setPostLikeState({postId, liked: wasLiked}));
+        throw error;
+      }
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof Error ? error.message : 'Unable to update post like status.'
+      );
     },
   });
 }
@@ -136,15 +171,41 @@ export function useAddCommentMutation() {
   return useMutation({
     mutationFn: async (payload: {
       postId: string;
-      authorId: string;
       body: string;
       parentId?: string;
     }) => {
-      dispatch(addComment(payload));
-      return payload;
+      const response = await fetch(`/api/posts/${payload.postId}/comments`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          body: payload.body,
+          parentId: payload.parentId,
+        }),
+      });
+      const result = await readJsonResponse<{
+        comment?: Omit<CommentItem, 'likesCount' | 'replies' | 'parentId'> & {
+          parentId: string | null;
+        };
+        error?: string;
+      }>(response, 'Comment creation');
+      if (!response.ok || !result.comment) {
+        throw new Error(result.error ?? 'Unable to add comment.');
+      }
+
+      const comment: CommentItem = {
+        ...result.comment,
+        parentId: result.comment.parentId ?? undefined,
+        likesCount: 0,
+        replies: [],
+      };
+      dispatch(addComment(comment));
+      return comment;
     },
     onSuccess: () => {
       toast.success('Comment posted');
+    },
+    onError: (error) => {
+      toast.error(error instanceof Error ? error.message : 'Unable to add comment.');
     },
   });
 }

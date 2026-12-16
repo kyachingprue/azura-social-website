@@ -35,8 +35,18 @@ export async function GET() {
     if (!author) return [];
     return [{...post, author: {...post.author, isPrivate: author.isPrivate}}];
   });
+  const likedPosts = await prisma.postLike.findMany({
+    where: {
+      userId: session.user.id,
+      postId: {in: visiblePosts.map((post) => post.id)},
+    },
+    select: {postId: true},
+  });
 
-  return NextResponse.json({posts: visiblePosts});
+  return NextResponse.json({
+    posts: visiblePosts,
+    likedPostIds: likedPosts.map((like) => like.postId),
+  });
 }
 
 export async function POST(request: Request) {

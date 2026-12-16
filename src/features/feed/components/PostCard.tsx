@@ -12,8 +12,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
-import {useState} from 'react';
-import {Link} from 'react-router-dom';
+import {useEffect, useState} from 'react';
+import {Link, useLocation} from 'react-router-dom';
 import {toast} from 'sonner';
 import {VerifiedBadge} from '@/src/components/shared/VerifiedBadge';
 import {Avatar} from '@/src/components/ui/Avatar';
@@ -36,6 +36,7 @@ import {formatCompactNumber, formatRelativeTime} from '@/src/utils/format';
 import {isGoogleDriveVideoUrl} from '@/src/lib/media';
 
 export function PostCard({post}: {post: PostItem}) {
+  const location = useLocation();
   const dispatch = useAppDispatch();
   const followUser = useFollowUser();
   const users = useAppSelector((s) => s.auth.users);
@@ -60,6 +61,16 @@ export function PostCard({post}: {post: PostItem}) {
   const {isScrolling: commentsScrolling, onScroll: onCommentsScroll} =
     useAutoRevealScroll();
 
+  useEffect(() => {
+    const search = new URLSearchParams(location.search);
+    if (search.get('postId') !== post.id) return;
+
+    document.getElementById(`post-${post.id}`)?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'center',
+    });
+  }, [location.search, post.id]);
+
   const author = users.find((u) => u.id === post.authorId);
   if (!author) return null;
 
@@ -78,7 +89,7 @@ export function PostCard({post}: {post: PostItem}) {
   if (author.isPrivate && !isOwnPost && !isFollowing) return null;
 
   const handleDoubleTapLike = () => {
-    if (!isLiked) {
+    if (!isLiked && !toggleLike.isPending) {
       toggleLike.mutate(post.id);
     }
     setHeartPulse(true);
@@ -90,10 +101,10 @@ export function PostCard({post}: {post: PostItem}) {
     if (!commentText.trim()) return;
     addComment.mutate({
       postId: post.id,
-      authorId: currentUserId,
       body: commentText.trim(),
+    }, {
+      onSuccess: () => setCommentText(''),
     });
-    setCommentText('');
     setShowComments(true);
   };
 
@@ -102,12 +113,14 @@ export function PostCard({post}: {post: PostItem}) {
     if (!replyText.trim()) return;
     addComment.mutate({
       postId: post.id,
-      authorId: currentUserId,
       body: replyText.trim(),
       parentId,
+    }, {
+      onSuccess: () => {
+        setReplyText('');
+        setReplyingToId(null);
+      },
     });
-    setReplyText('');
-    setReplyingToId(null);
   };
 
   const captionContent = (
@@ -126,7 +139,10 @@ export function PostCard({post}: {post: PostItem}) {
   );
 
   return (
-    <article className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs transition-colors dark:border-slate-800/80 dark:bg-[#0B1426]">
+    <article
+      id={`post-${post.id}`}
+      className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs transition-colors dark:border-slate-800/80 dark:bg-[#0B1426]"
+    >
       {/* Author Header */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -463,8 +479,9 @@ export function PostCard({post}: {post: PostItem}) {
           <button
             type="button"
             onClick={() => toggleLike.mutate(post.id)}
+            disabled={toggleLike.isPending}
             aria-label={isLiked ? 'Unlike post' : 'Like post'}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-rose-500 dark:text-slate-300 dark:hover:text-rose-400 cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-rose-500 dark:text-slate-300 dark:hover:text-rose-400 cursor-pointer transition-colors disabled:cursor-wait"
           >
             <Heart
               className={cn(
@@ -633,6 +650,7 @@ export function PostCard({post}: {post: PostItem}) {
                     />
                     <button
                       type="submit"
+                      disabled={addComment.isPending}
                       className="h-8 rounded-md bg-blue-600 px-3 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
                     >
                       Send
@@ -659,7 +677,7 @@ export function PostCard({post}: {post: PostItem}) {
         />
         <button
           type="submit"
-          disabled={!commentText.trim()}
+          disabled={!commentText.trim() || addComment.isPending}
           className="text-xs font-semibold text-blue-600 hover:text-blue-700 disabled:opacity-40 dark:text-cyan-400 dark:hover:text-cyan-300 cursor-pointer"
         >
           Post
