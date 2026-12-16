@@ -118,20 +118,45 @@ async function main() {
     }
   });
 
+  const onlineUsers = new Map<string, number>();
+
   io.on('connection', (socket) => {
+    const userId = socket.data.userId as string;
+    onlineUsers.set(userId, (onlineUsers.get(userId) ?? 0) + 1);
+    socket.emit('presence:state', [...onlineUsers.keys()]);
+    socket.broadcast.emit('presence:online', {userId});
+    void prisma.conversationParticipant
+      .findMany({
+        where: {userId},
+        select: {conversationId: true},
+      })
+      .then((participants) =>
+        Promise.all(
+          participants.map(({conversationId}) => socket.join(conversationId))
+        )
+      )
+      .catch((error) => {
+        console.error('Unable to subscribe to user conversations.', error);
+      });
+
     socket.on('conversation:join', async (conversationId: unknown) => {
       if (typeof conversationId !== 'string') return;
-      const participant = await prisma.conversationParticipant.findUnique({
-        where: {
-          conversationId_userId: {
-            conversationId,
-            userId: socket.data.userId,
+      try {
+        const participant = await prisma.conversationParticipant.findUnique({
+          where: {
+            conversationId_userId: {
+              conversationId,
+              userId,
+            },
           },
-        },
-        select: {conversationId: true},
-      });
-      if (participant) {
-        await socket.join(conversationId);
+          select: {conversationId: true},
+        });
+        if (participant) {
+          await socket.join(conversationId);
+        }
+      } catch (error) {
+        console.error('Unable to join realtime conversation.', error);
+        socket.emit('message:error', {message: 'Unable to join this conversation.'});
       }
     });
 
@@ -142,33 +167,62 @@ async function main() {
         return;
       }
 
-      const participant = await prisma.conversationParticipant.findUnique({
-        where: {
-          conversationId_userId: {
-            conversationId: result.data.conversationId,
-            userId: socket.data.userId,
+      try {
+        const participant = await prisma.conversationParticipant.findUnique({
+          where: {
+            conversationId_userId: {
+              conversationId: result.data.conversationId,
+              userId,
+            },
           },
-        },
-        select: {conversationId: true},
-      });
-      if (!participant) {
-        socket.emit('message:error', {message: 'Conversation not found.'});
-        return;
-      }
+          select: {conversationId: true},
+        });
+        if (!participant) {
+          socket.emit('message:error', {message: 'Conversation not found.'});
+          return;
+        }
 
-      const message = await prisma.message.create({
-        data: {
-          conversationId: result.data.conversationId,
-          senderId: socket.data.userId,
-          body: result.data.body,
-        },
-        include: {
-          sender: {
-            select: {id: true, name: true, username: true, image: true},
-          },
-        },
-      });
-      io.to(result.data.conversationId).emit('message:new', message);
+        const [message] = await prisma.$transaction([
+          prisma.message.create({
+            data: {
+              conversationId: result.data.conversationId,
+              senderId: userId,
+              body: result.data.body,
+            },
+            include: {
+              sender: {
+                select: {
+                  id: true,
+                  name: true,
+                  username: true,
+                  image: true,
+                  isVerified: true,
+                  role: true,
+                },
+              },
+            },
+          }),
+          prisma.conversation.update({
+            where: {id: result.data.conversationId},
+            data: {updatedAt: new Date()},
+          }),
+        ]);
+        io.to(result.data.conversationId).emit('message:new', message);
+        socket.emit('message:new', message);
+      } catch (error) {
+        console.error('Unable to save realtime message.', error);
+        socket.emit('message:error', {message: 'Unable to send this message.'});
+      }
+    });
+
+    socket.on('disconnect', () => {
+      const connections = onlineUsers.get(userId) ?? 0;
+      if (connections <= 1) {
+        onlineUsers.delete(userId);
+        socket.broadcast.emit('presence:offline', {userId});
+      } else {
+        onlineUsers.set(userId, connections - 1);
+      }
     });
   });
 

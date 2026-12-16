@@ -17,24 +17,27 @@ import {Link} from 'react-router-dom';
 import {toast} from 'sonner';
 import {VerifiedBadge} from '@/src/components/shared/VerifiedBadge';
 import {Avatar} from '@/src/components/ui/Avatar';
+import {ImageViewer} from '@/src/components/ui/ImageViewer';
+import {VideoPlayer} from '@/src/components/ui/VideoPlayer';
 import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
 import {useAutoRevealScroll} from '@/src/hooks/useAutoRevealScroll';
+import {useFollowUser} from '@/src/hooks/useFollowUser';
 import {cn} from '@/src/lib/cn';
 import {
   useAddCommentMutation,
   useToggleLikeMutation,
   useToggleSaveMutation,
 } from '@/src/mutations';
-import {blockUser, toggleFollowUser} from '@/src/store/slices/authSlice';
+import {blockUser} from '@/src/store/slices/authSlice';
 import {deletePost, incrementSharePost} from '@/src/store/slices/feedSlice';
 import {selectCommentsByPost} from '@/src/store/selectors';
 import {openReportModal} from '@/src/store/slices/uiSlice';
 import {PostItem} from '@/src/types';
 import {formatCompactNumber, formatRelativeTime} from '@/src/utils/format';
-import {isGoogleDriveVideoUrl} from '@/src/lib/media';
 
 export function PostCard({post}: {post: PostItem}) {
   const dispatch = useAppDispatch();
+  const followUser = useFollowUser();
   const users = useAppSelector((s) => s.auth.users);
   const currentUserId = useAppSelector((s) => s.auth.currentUserId);
   const followingIds = useAppSelector((s) => s.auth.followingIds);
@@ -53,6 +56,7 @@ export function PostCard({post}: {post: PostItem}) {
   const [replyText, setReplyText] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [heartPulse, setHeartPulse] = useState(false);
+  const [imageViewerIndex, setImageViewerIndex] = useState<number | null>(null);
   const {isScrolling: commentsScrolling, onScroll: onCommentsScroll} =
     useAutoRevealScroll();
 
@@ -64,6 +68,13 @@ export function PostCard({post}: {post: PostItem}) {
   const isFollowing = followingIds.includes(author.id);
   const followsYou = (followingGraph[author.id] ?? []).includes(currentUserId);
   const isOwnPost = author.id === currentUserId;
+  const viewableMedia = post.media.flatMap((item) =>
+    item.type === 'image' && item.url
+      ? [{id: item.id, url: item.url, alt: item.alt}]
+      : []
+  );
+  const viewableImages = viewableMedia.map(({url, alt}) => ({url, alt}));
+  if (author.isPrivate && !isOwnPost && !isFollowing) return null;
 
   const handleDoubleTapLike = () => {
     if (!isLiked) {
@@ -138,14 +149,9 @@ export function PostCard({post}: {post: PostItem}) {
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      dispatch(toggleFollowUser(author.id));
-                      toast.success(
-                        isFollowing
-                          ? `Unfollowed ${author.displayName}`
-                          : `Following ${author.displayName}`
-                      );
-                    }}
+                    onClick={() =>
+                      void followUser(author.id, !isFollowing, author.displayName)
+                    }
                     className={cn(
                       'text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors',
                       isFollowing
@@ -289,7 +295,7 @@ export function PostCard({post}: {post: PostItem}) {
         >
           {post.media.length >= 3 ? (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {post.media.slice(0, 3).map((item, idx) => (
+              {post.media.map((item, idx) => (
                 <div
                   key={item.id}
                   className={cn(
@@ -298,28 +304,29 @@ export function PostCard({post}: {post: PostItem}) {
                   )}
                 >
                   {item.type === 'video' && item.url ? (
-                    isGoogleDriveVideoUrl(item.url) ? (
-                      <iframe
-                        src={item.url}
-                        title={item.alt}
-                        allow="autoplay; encrypted-media; picture-in-picture"
-                        allowFullScreen
-                        className="h-44 sm:h-48 w-full"
-                      />
-                    ) : (
-                      <video
-                        src={item.url}
-                        controls
-                        className="h-44 sm:h-48 w-full object-cover"
-                      />
-                    )
-                  ) : (
-                    <img
+                    <VideoPlayer
                       src={item.url}
-                      alt={item.alt}
-                      referrerPolicy="no-referrer"
-                      className="h-44 sm:h-48 w-full object-cover transition-transform duration-300 hover:scale-105"
+                      title={item.alt}
+                      className="h-44 sm:h-48 aspect-auto"
                     />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setImageViewerIndex(
+                          viewableMedia.findIndex((image) => image.id === item.id)
+                        )
+                      }
+                      aria-label={`View image: ${item.alt}`}
+                      className="block h-44 sm:h-48 w-full cursor-zoom-in"
+                    >
+                      <img
+                        src={item.url}
+                        alt={item.alt}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover transition-transform duration-300 hover:scale-105"
+                      />
+                    </button>
                   )}
                 </div>
               ))}
@@ -332,28 +339,29 @@ export function PostCard({post}: {post: PostItem}) {
                   className="overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100 dark:border-slate-800 dark:bg-[#081022]"
                 >
                   {item.type === 'video' && item.url ? (
-                    isGoogleDriveVideoUrl(item.url) ? (
-                      <iframe
-                        src={item.url}
-                        title={item.alt}
-                        allow="autoplay; encrypted-media; picture-in-picture"
-                        allowFullScreen
-                        className="h-56 w-full"
-                      />
-                    ) : (
-                      <video
-                        src={item.url}
-                        controls
-                        className="h-56 w-full object-cover"
-                      />
-                    )
-                  ) : (
-                    <img
+                    <VideoPlayer
                       src={item.url}
-                      alt={item.alt}
-                      referrerPolicy="no-referrer"
-                      className="h-56 w-full object-cover transition-transform duration-300 hover:scale-105"
+                      title={item.alt}
+                      className="h-56 aspect-auto"
                     />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setImageViewerIndex(
+                          viewableMedia.findIndex((image) => image.id === item.id)
+                        )
+                      }
+                      aria-label={`View image: ${item.alt}`}
+                      className="block h-56 w-full cursor-zoom-in"
+                    >
+                      <img
+                        src={item.url}
+                        alt={item.alt}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover transition-transform duration-300 hover:scale-105"
+                      />
+                    </button>
                   )}
                 </div>
               ))}
@@ -361,28 +369,25 @@ export function PostCard({post}: {post: PostItem}) {
           ) : (
             <div className="overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100 dark:border-slate-800 dark:bg-[#081022]">
               {post.media[0].type === 'video' && post.media[0].url ? (
-                isGoogleDriveVideoUrl(post.media[0].url) ? (
-                  <iframe
+                <VideoPlayer
+                  src={post.media[0].url}
+                  title={post.media[0].alt}
+                  className="max-h-[460px]"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setImageViewerIndex(0)}
+                  aria-label={`View image: ${post.media[0].alt}`}
+                  className="block w-full cursor-zoom-in"
+                >
+                  <img
                     src={post.media[0].url}
-                    title={post.media[0].alt}
-                    allow="autoplay; encrypted-media; picture-in-picture"
-                    allowFullScreen
-                    className="aspect-video w-full"
-                  />
-                ) : (
-                  <video
-                    src={post.media[0].url}
-                    controls
+                    alt={post.media[0].alt}
+                    referrerPolicy="no-referrer"
                     className="max-h-[460px] w-full object-cover"
                   />
-                )
-              ) : (
-                <img
-                  src={post.media[0].url}
-                  alt={post.media[0].alt}
-                  referrerPolicy="no-referrer"
-                  className="max-h-[460px] w-full object-cover"
-                />
+                </button>
               )}
             </div>
           )}
@@ -611,6 +616,15 @@ export function PostCard({post}: {post: PostItem}) {
           Post
         </button>
       </form>
+
+      {imageViewerIndex !== null && viewableImages.length > 0 && (
+        <ImageViewer
+          images={viewableImages}
+          activeIndex={imageViewerIndex}
+          onClose={() => setImageViewerIndex(null)}
+          onChange={setImageViewerIndex}
+        />
+      )}
     </article>
   );
 }

@@ -1,4 +1,4 @@
-import {createSlice, type PayloadAction} from '@reduxjs/toolkit';
+import {createAsyncThunk, createSlice, type PayloadAction} from '@reduxjs/toolkit';
 import {AccountStatus, UserProfile, UserRole} from '@/src/types';
 
 interface AuthState {
@@ -45,6 +45,7 @@ export const authSlice = createSlice({
         user: UserProfile;
         users?: UserProfile[];
         role: UserRole;
+        followingIds?: string[];
       }>
     ) {
       state.isAuthenticated = true;
@@ -52,7 +53,8 @@ export const authSlice = createSlice({
       state.currentRole = action.payload.role;
       state.currentUserId = action.payload.user.id;
       state.users = action.payload.users ?? [action.payload.user];
-      state.followingIds = [];
+      state.followingIds = action.payload.followingIds ?? [];
+      state.followingGraph[state.currentUserId] = state.followingIds;
     },
     addUsers(state, action: PayloadAction<UserProfile[]>) {
       const existingIds = new Set(state.users.map((user) => user.id));
@@ -191,6 +193,24 @@ export const authSlice = createSlice({
     },
   },
 });
+
+export const changeFollowStatus = createAsyncThunk(
+  'auth/changeFollowStatus',
+  async (
+    {userId, shouldFollow}: {userId: string; shouldFollow: boolean},
+    {dispatch}
+  ) => {
+    const response = await fetch(
+      `/api/users/${encodeURIComponent(userId)}/follow`,
+      {method: shouldFollow ? 'POST' : 'DELETE'}
+    );
+    const payload = (await response.json()) as {error?: string};
+    if (!response.ok) {
+      throw new Error(payload.error ?? 'Unable to update follow status.');
+    }
+    dispatch(toggleFollowUser(userId));
+  }
+);
 
 export const {
   startSessionHydration,

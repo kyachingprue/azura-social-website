@@ -44,6 +44,9 @@ export async function GET() {
       isVerified: true,
       isPrivate: true,
       createdAt: true,
+      following: {
+        select: {followingId: true},
+      },
       _count: {
         select: {
           followers: true,

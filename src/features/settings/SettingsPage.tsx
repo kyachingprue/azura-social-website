@@ -19,20 +19,36 @@ export function SettingsPage() {
 
   if (!currentUser) return null;
 
-  const togglePrivacy = () => {
-    dispatch(
-      updateCurrentProfile({
-        displayName: currentUser.displayName,
-        username: currentUser.username,
-        bio: currentUser.bio,
-        location: currentUser.location,
-        website: currentUser.website,
-        isPrivate: !currentUser.isPrivate,
-      })
-    );
-    toast.success(
-      !currentUser.isPrivate ? 'Account set to Private' : 'Account set to Public'
-    );
+  const togglePrivacy = async () => {
+    const isPrivate = !currentUser.isPrivate;
+    try {
+      const response = await fetch('/api/users/me', {
+        method: 'PATCH',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({isPrivate}),
+      });
+      const payload = (await response.json()) as {error?: string};
+      if (!response.ok) {
+        throw new Error(payload.error ?? 'Unable to update account privacy.');
+      }
+
+      dispatch(
+        updateCurrentProfile({
+          displayName: currentUser.displayName,
+          username: currentUser.username,
+          bio: currentUser.bio,
+          location: currentUser.location,
+          website: currentUser.website,
+          isPrivate,
+        })
+      );
+      toast.success(isPrivate ? 'Account set to Private' : 'Account set to Public');
+    } catch (error) {
+      console.error('Unable to update account privacy.', error);
+      toast.error(
+        error instanceof Error ? error.message : 'Unable to update account privacy.'
+      );
+    }
   };
 
   return (

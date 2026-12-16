@@ -12,7 +12,31 @@ export async function GET() {
   }
 
   const posts = await getCachedPosts();
-  return NextResponse.json({posts});
+  const authorIds = [...new Set(posts.map((post) => post.author.id))];
+  const visibleAuthors = await prisma.user.findMany({
+    where: {
+      id: {in: authorIds},
+      OR: [
+        {isPrivate: false},
+        {id: session.user.id},
+        {followers: {some: {followerId: session.user.id}}},
+      ],
+    },
+    select: {
+      id: true,
+      isPrivate: true,
+    },
+  });
+  const visibleAuthorsById = new Map(
+    visibleAuthors.map((author) => [author.id, author])
+  );
+  const visiblePosts = posts.flatMap((post) => {
+    const author = visibleAuthorsById.get(post.author.id);
+    if (!author) return [];
+    return [{...post, author: {...post.author, isPrivate: author.isPrivate}}];
+  });
+
+  return NextResponse.json({posts: visiblePosts});
 }
 
 export async function POST(request: Request) {
@@ -21,7 +45,17 @@ export async function POST(request: Request) {
     return NextResponse.json({error: 'Unauthorized.'}, {status: 401});
   }
 
-  const result = createPostSchema.safeParse(await request.json());
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      {error: 'Request body must contain valid JSON.'},
+      {status: 400}
+    );
+  }
+
+  const result = createPostSchema.safeParse(body);
   if (!result.success) {
     return NextResponse.json(
       {error: 'Invalid post data.', issues: result.error.flatten()},
@@ -29,28 +63,46 @@ export async function POST(request: Request) {
     );
   }
 
-  const post = await prisma.post.create({
-    data: {
-      authorId: session.user.id,
-      caption: result.data.caption,
-      category: result.data.category,
-      location: result.data.location,
-      hashtags: result.data.hashtags,
-      media: {
-        create: result.data.media.map((media, sortOrder) => ({
-          ...media,
-          sortOrder,
-        })),
+  let post;
+  try {
+    post = await prisma.post.create({
+      data: {
+        authorId: session.user.id,
+        caption: result.data.caption,
+        category: result.data.category,
+        location: result.data.location,
+        hashtags: result.data.hashtags,
+        media: {
+          create: result.data.media.map((media, sortOrder) => ({
+            ...media,
+            sortOrder,
+          })),
+        },
       },
-    },
-    include: {
-      author: {
-        select: {id: true, name: true, username: true, image: true},
+      include: {
+        author: {
+          select: {id: true, name: true, username: true, image: true},
+        },
+        media: true,
       },
-      media: true,
-    },
-  });
+    });
+  } catch (error) {
+    console.error('Unable to create post.', error);
+    const details =
+      process.env.NODE_ENV === 'development'
+        ? error instanceof Error
+          ? error.message
+          : String(error)
+        : undefined;
+    return NextResponse.json(
+      {
+        error: 'Unable to publish post. Please try again.',
+        ...(details ? {details} : {}),
+      },
+      {status: 500}
+    );
+  }
 
-  revalidateTag('posts', 'max');
+  revalidateTag('posts', {expire: 0});
   return NextResponse.json({post}, {status: 201});
 }

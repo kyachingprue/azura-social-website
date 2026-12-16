@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  Bell,
   Home,
   Menu,
   PanelLeftClose,
@@ -14,12 +13,14 @@ import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
 import {Link, NavLink, useNavigate} from 'react-router-dom';
 import {BrandMark} from '@/src/components/shared/BrandMark';
 import {RoleSwitcher} from '@/src/components/shared/RoleSwitcher';
+import {NotificationMenu} from '@/src/components/shared/NotificationMenu';
 import {ThemeToggle} from '@/src/components/shared/ThemeToggle';
 import {VerifiedBadge} from '@/src/components/shared/VerifiedBadge';
 import {Avatar} from '@/src/components/ui/Avatar';
 import {getNavForRole} from '@/src/config/navigation';
 import {ROLE_METADATA} from '@/src/constants';
 import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
+import {useInboxSummary} from '@/src/hooks/useInboxSummary';
 import {useAutoRevealScroll} from '@/src/hooks/useAutoRevealScroll';
 import {cn} from '@/src/lib/cn';
 import {switchRole} from '@/src/store/slices/authSlice';
@@ -47,9 +48,7 @@ export function DashboardLayout({
   const collapsed = useAppSelector((s) => s.ui.isSidebarCollapsed);
   const currentRole = useAppSelector((s) => s.auth.currentRole);
   const users = useAppSelector((s) => s.auth.users);
-  const unreadNotifications = useAppSelector(
-    (s) => s.notifications.items.filter((n) => !n.isRead).length
-  );
+  const {unreadNotifications, refresh: refreshInbox} = useInboxSummary();
   const currentUser = useAppSelector((s) =>
     s.auth.users.find((u) => u.id === s.auth.currentUserId)
   );
@@ -405,18 +404,10 @@ export function DashboardLayout({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <Link
-              to="/notifications"
-              aria-label="Notifications"
-              className="relative hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-800 dark:bg-[#0D172B] dark:text-slate-300 dark:hover:bg-[#172847] dark:hover:text-cyan-300 transition-colors"
-            >
-              <Bell className="h-4 w-4" />
-              {unreadNotifications > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white tabular-nums">
-                  {unreadNotifications}
-                </span>
-              )}
-            </Link>
+            <NotificationMenu
+              unreadCount={unreadNotifications}
+              onNotificationsRead={refreshInbox}
+            />
             <Link
               to="/"
               className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-800 dark:bg-[#0D172B] dark:text-slate-200 dark:hover:bg-[#172847] dark:hover:text-cyan-300 whitespace-nowrap shrink-0 transition-colors"

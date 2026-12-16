@@ -1,31 +1,61 @@
 'use client';
 
 import {Bell, CheckCheck, Heart, MessageCircle, UserPlus} from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {toast} from 'sonner';
 import {Avatar} from '@/src/components/ui/Avatar';
 import {Button} from '@/src/components/ui/Button';
 import {EmptyState} from '@/src/components/ui/EmptyState';
-import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
 import {useDocumentMeta} from '@/src/hooks/useDocumentMeta';
+import {announceInboxChange} from '@/src/hooks/useInboxSummary';
 import {cn} from '@/src/lib/cn';
-import {
-  markAllNotificationsRead,
-  markNotificationRead,
-} from '@/src/store/slices/notificationsSlice';
+import type {NotificationItem} from '@/src/types';
 import {formatRelativeTime} from '@/src/utils/format';
+
+interface NotificationWithActor extends NotificationItem {
+  actor?: {
+    id: string;
+    name: string | null;
+    username: string | null;
+    image: string | null;
+  } | null;
+}
 
 export function NotificationsPage() {
   useDocumentMeta('Notifications', 'Stay updated on likes, comments, mentions, and new followers.');
 
-  const dispatch = useAppDispatch();
   const navigate = useNavigate();
-  const items = useAppSelector((s) => s.notifications.items);
-  const users = useAppSelector((s) => s.auth.users);
+  const [items, setItems] = useState<NotificationWithActor[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
 
+  useEffect(() => {
+    let cancelled = false;
+    const loadNotifications = async () => {
+      try {
+        const response = await fetch('/api/notifications', {cache: 'no-store'});
+        if (!response.ok) throw new Error('Unable to load notifications.');
+        const data = (await response.json()) as {
+          notifications: NotificationWithActor[];
+        };
+        if (!cancelled) setItems(data.notifications);
+      } catch (error) {
+        console.error('Unable to load notifications.', error);
+        if (!cancelled) toast.error('Unable to load notifications.');
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
+
+    void loadNotifications();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const visible = items.filter((n) => (filter === 'unread' ? !n.isRead : true));
+  const unreadCount = items.filter((item) => !item.isRead).length;
 
   const getIcon = (type: string) => {
     switch (type) {
@@ -53,13 +83,28 @@ export function NotificationsPage() {
         <Button
           size="sm"
           variant="outline"
-          onClick={() => {
-            dispatch(markAllNotificationsRead());
-            toast.success('All notifications marked as read');
+          disabled={unreadCount === 0}
+          onClick={async () => {
+            try {
+              const response = await fetch('/api/notifications', {
+                method: 'PATCH',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({markAllRead: true}),
+              });
+              if (!response.ok) throw new Error('Unable to update notifications.');
+              setItems((current) =>
+                current.map((item) => ({...item, isRead: true}))
+              );
+              announceInboxChange();
+              toast.success('All notifications marked as read');
+            } catch (error) {
+              console.error('Unable to mark notifications as read.', error);
+              toast.error('Unable to update notifications.');
+            }
           }}
         >
           <CheckCheck className="h-4 w-4" />
-          Mark all read
+          Mark all read{unreadCount > 0 ? ` (${unreadCount})` : ''}
         </Button>
       </div>
 
@@ -81,22 +126,56 @@ export function NotificationsPage() {
         ))}
       </div>
 
-      {visible.length === 0 ? (
+      {isLoading ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map((item) => (
+            <div
+              key={item}
+              className="h-20 animate-pulse rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B1426]"
+            />
+          ))}
+        </div>
+      ) : visible.length === 0 ? (
         <EmptyState
           icon={Bell}
-          title="All caught up"
-          description="You have no unread notifications right now."
+          title={filter === 'unread' ? 'All caught up' : 'No activity yet'}
+          description={
+            filter === 'unread'
+              ? 'You have no unread notifications right now.'
+              : 'Likes, comments, mentions, and new followers will show up here.'
+          }
         />
       ) : (
-        <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-[#0B1426]">
+        <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:divide-slate-800 dark:border-slate-800 dark:bg-[#0B1426]">
           {visible.map((item) => {
-            const actor = users.find((u) => u.id === item.actorId);
+            const actor = item.actor;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  dispatch(markNotificationRead(item.id));
+                onClick={async () => {
+                  if (!item.isRead) {
+                    try {
+                      const response = await fetch('/api/notifications', {
+                        method: 'PATCH',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({notificationId: item.id}),
+                      });
+                      if (!response.ok) throw new Error('Unable to update notification.');
+                      setItems((current) =>
+                        current.map((notification) =>
+                          notification.id === item.id
+                            ? {...notification, isRead: true}
+                            : notification
+                        )
+                      );
+                      announceInboxChange();
+                    } catch (error) {
+                      console.error('Unable to mark notification as read.', error);
+                      toast.error('Unable to update notification.');
+                      return;
+                    }
+                  }
                   if (item.targetPath) navigate(item.targetPath);
                 }}
                 className={cn(
@@ -105,26 +184,10 @@ export function NotificationsPage() {
                 )}
               >
                 {actor ? (
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      dispatch(markNotificationRead(item.id));
-                      navigate(`/profile/${actor.id}`);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.stopPropagation();
-                        dispatch(markNotificationRead(item.id));
-                        navigate(`/profile/${actor.id}`);
-                      }
-                    }}
-                    className="shrink-0 hover:opacity-85 transition-opacity"
-                  >
+                  <span className="shrink-0">
                     <Avatar
-                      name={actor.displayName}
-                      src={actor.avatarUrl}
+                      name={actor.name ?? actor.username ?? 'User'}
+                      src={actor.image ?? undefined}
                       size="md"
                     />
                   </span>

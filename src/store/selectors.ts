@@ -35,11 +35,29 @@ export const selectVisibleFeedPosts = createSelector(
     selectBlockedUserIds,
     selectCurrentUserId,
     selectSavedPostIds,
+    selectUsers,
   ],
-  (posts, activeCategory, followingIds, blockedUserIds, currentUserId, savedPostIds) =>
+  (
+    posts,
+    activeCategory,
+    followingIds,
+    blockedUserIds,
+    currentUserId,
+    savedPostIds,
+    users
+  ) =>
     posts.filter((post) => {
       if (post.status !== 'published') return false;
       if (blockedUserIds.includes(post.authorId)) return false;
+      const author = users.find((user) => user.id === post.authorId);
+      if (!author) return false;
+      if (
+        author.isPrivate &&
+        author.id !== currentUserId &&
+        !followingIds.includes(author.id)
+      ) {
+        return false;
+      }
       if (activeCategory === 'all') return true;
       if (activeCategory === 'saved') return savedPostIds.includes(post.id);
       if (activeCategory === 'following') {

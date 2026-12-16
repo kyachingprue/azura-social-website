@@ -1,6 +1,7 @@
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {toast} from 'sonner';
 import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
+import {readJsonResponse} from '@/src/lib/http';
 import {
   addCampaign,
   bulkResolveReports,
@@ -98,13 +99,16 @@ export function useCreatePostMutation() {
           media: post.media.map(({type, url, alt}) => ({type, url, alt})),
         }),
       });
-      const payload = (await response.json()) as {
+      const payload = await readJsonResponse<{
         post?: CreatedPost;
         error?: string;
-      };
+        details?: string;
+      }>(response, 'Post creation');
 
       if (!response.ok || !payload.post) {
-        throw new Error(payload.error ?? 'Unable to publish post.');
+        throw new Error(
+          payload.details ?? payload.error ?? 'Unable to publish post.'
+        );
       }
 
       const createdPost = toPostItem(payload.post);

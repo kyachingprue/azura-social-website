@@ -16,6 +16,7 @@ import {
 } from '@/src/constants';
 import {StoriesBar} from '@/src/features/stories/components/StoriesBar';
 import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
+import {useFollowUser} from '@/src/hooks/useFollowUser';
 import {useAutoRevealScroll} from '@/src/hooks/useAutoRevealScroll';
 import {useDocumentMeta} from '@/src/hooks/useDocumentMeta';
 import {cn} from '@/src/lib/cn';
@@ -26,7 +27,6 @@ import {
   selectUsers,
   selectVisibleFeedPosts,
 } from '@/src/store/selectors';
-import {toggleFollowUser} from '@/src/store/slices/authSlice';
 import {
   dismissSuggestedUser,
   setFeedCategory,
@@ -106,6 +106,7 @@ export function FeedPage() {
   );
 
   const dispatch = useAppDispatch();
+  const followUser = useFollowUser();
   const {isScrolling: rightRailScrolling, onScroll: onRightRailScroll} =
     useAutoRevealScroll();
 
@@ -312,14 +313,9 @@ export function FeedPage() {
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      dispatch(toggleFollowUser(creator.id));
-                      toast.success(
-                        isFollowing
-                          ? `Unfollowed ${creator.displayName}`
-                          : `Following ${creator.displayName}`
-                      );
-                    }}
+                    onClick={() =>
+                      void followUser(creator.id, !isFollowing, creator.displayName)
+                    }
                     className={cn(
                       'rounded-lg px-3 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap',
                       isFollowing

@@ -3,8 +3,9 @@
 import {zodResolver} from '@hookform/resolvers/zod';
 import {Trash2, UploadCloud} from 'lucide-react';
 import {useCallback, useState} from 'react';
-import {useDropzone} from 'react-dropzone';
+import {type FileRejection, useDropzone} from 'react-dropzone';
 import {useForm} from 'react-hook-form';
+import {toast} from 'sonner';
 import {Button} from '@/src/components/ui/Button';
 import {Modal} from '@/src/components/ui/Modal';
 import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
@@ -18,8 +19,12 @@ interface PreviewUpload {
   id: string;
   url: string;
   name: string;
-  type: 'image' | 'video';
+  file: File;
+  uploadedUrl?: string;
 }
+
+const MAX_IMAGES = 5;
+const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
 
 const createId = (prefix: string) => `${prefix}_${Date.now()}`;
 
@@ -31,6 +36,9 @@ export function CreatePostModal() {
   const [previews, setPreviews] = useState<PreviewUpload[]>([]);
   const [videoUrl, setVideoUrl] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [imageUploadProgress, setImageUploadProgress] = useState<number | null>(
+    null
+  );
 
   const {
     register,
@@ -47,20 +55,44 @@ export function CreatePostModal() {
     },
   });
 
-  const onDrop = useCallback((acceptedFiles: File[]) => {
-    const mapped = acceptedFiles.map((file, idx) => ({
-      id: `${createId('up')}_${idx}`,
-      url: URL.createObjectURL(file),
-      name: file.name,
-      type: file.type.startsWith('video/') ? ('video' as const) : ('image' as const),
-    }));
-    setPreviews((prev) => [...prev, ...mapped]);
+  const onDrop = useCallback(
+    (acceptedFiles: File[]) => {
+      const remaining = MAX_IMAGES - previews.length;
+      const selectedFiles = acceptedFiles.slice(0, remaining);
+      if (selectedFiles.length < acceptedFiles.length) {
+        toast.info(`You can add up to ${MAX_IMAGES} images per post.`);
+      }
+
+      const mapped = selectedFiles.map((file, idx) => ({
+        id: `${createId('up')}_${idx}`,
+        url: URL.createObjectURL(file),
+        name: file.name,
+        file,
+      }));
+      setPreviews((prev) => [...prev, ...mapped]);
+    },
+    [previews.length]
+  );
+
+  const onDropRejected = useCallback((fileRejections: FileRejection[]) => {
+    const errors = fileRejections.flatMap((rejection) => rejection.errors);
+    if (errors.some((error) => error.code === 'file-too-large')) {
+      toast.error('Each image must be 10 MB or less.');
+    } else if (errors.some((error) => error.code === 'too-many-files')) {
+      toast.error(`Select up to ${MAX_IMAGES} images at a time.`);
+    } else {
+      toast.error('Only image files are supported.');
+    }
   }, []);
 
   const {getRootProps, getInputProps, isDragActive} = useDropzone({
     onDrop,
+    onDropRejected,
     accept: {'image/*': []},
-    maxFiles: 5,
+    maxFiles: MAX_IMAGES,
+    maxSize: MAX_IMAGE_SIZE,
+    multiple: true,
+    disabled: isSubmitting || uploading,
   });
 
   const handleClose = () => {
@@ -77,16 +109,29 @@ export function CreatePostModal() {
         throw new Error('Enter a valid Google Drive video link.');
       }
 
-      const uploadedImages = await Promise.all(
-        previews
-          .filter((preview) => preview.type === 'image')
-          .map(async (preview) => {
-            const response = await fetch(preview.url);
-            const blob = await response.blob();
-            const file = new File([blob], preview.name, {type: blob.type});
-            return uploadImage(file);
-          })
-      );
+      const uploadedImages: string[] = [];
+      const imagePreviews = previews;
+      try {
+        setImageUploadProgress(imagePreviews.length > 0 ? 0 : null);
+        for (const [index, preview] of imagePreviews.entries()) {
+          setImageUploadProgress(index + 1);
+          const uploadedUrl =
+            preview.uploadedUrl ?? (await uploadImage(preview.file));
+          uploadedImages.push(uploadedUrl);
+          if (!preview.uploadedUrl) {
+            setPreviews((previous) =>
+              previous.map((item) =>
+                item.id === preview.id ? {...item, uploadedUrl} : item
+              )
+            );
+          }
+        }
+      } catch (error) {
+        toast.error(
+          error instanceof Error ? error.message : 'Image upload failed.'
+        );
+        return;
+      }
       const mediaList: PostMedia[] = [
         ...uploadedImages.map((url, idx) => ({
           id: `${createId('med')}_${idx}`,
@@ -128,10 +173,12 @@ export function CreatePostModal() {
       });
 
       reset();
+      previews.forEach((preview) => URL.revokeObjectURL(preview.url));
       setPreviews([]);
       setVideoUrl('');
       handleClose();
     } finally {
+      setImageUploadProgress(null);
       setUploading(false);
     }
   };
@@ -158,7 +205,7 @@ export function CreatePostModal() {
             Drop images here, or click to browse
           </p>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Supports up to 5 images, 10 MB each
+            Select multiple images, up to 5 total and 10 MB each
           </p>
         </div>
 
@@ -176,9 +223,13 @@ export function CreatePostModal() {
                 />
                 <button
                   type="button"
-                  onClick={() =>
-                    setPreviews((prev) => prev.filter((p) => p.id !== item.id))
-                  }
+                  disabled={uploading || isSubmitting}
+                  onClick={() => {
+                    URL.revokeObjectURL(item.url);
+                    setPreviews((prev) =>
+                      prev.filter((preview) => preview.id !== item.id)
+                    );
+                  }}
                   aria-label="Remove attachment"
                   className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-md bg-slate-900/75 text-white hover:bg-red-600 cursor-pointer"
                 >
@@ -265,7 +316,11 @@ export function CreatePostModal() {
             Cancel
           </Button>
           <Button type="submit" disabled={isSubmitting || uploading || createMutation.isPending}>
-            {uploading ? 'Uploading...' : 'Publish Post'}
+            {uploading
+              ? imageUploadProgress === null
+                ? 'Publishing...'
+                : `Uploading ${imageUploadProgress}/${previews.length}...`
+              : 'Publish Post'}
           </Button>
         </div>
       </form>

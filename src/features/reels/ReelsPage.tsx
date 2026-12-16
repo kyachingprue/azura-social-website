@@ -20,11 +20,11 @@ import {VerifiedBadge} from '@/src/components/shared/VerifiedBadge';
 import {Avatar} from '@/src/components/ui/Avatar';
 import {Button} from '@/src/components/ui/Button';
 import {Skeleton} from '@/src/components/ui/Skeleton';
-import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
+import {useAppSelector} from '@/src/hooks/useAppStore';
+import {useFollowUser} from '@/src/hooks/useFollowUser';
 import {useDocumentMeta} from '@/src/hooks/useDocumentMeta';
 import {cn} from '@/src/lib/cn';
 import {useReelsQuery} from '@/src/queries';
-import {toggleFollowUser} from '@/src/store/slices/authSlice';
 import {formatCompactNumber} from '@/src/utils/format';
 
 export function ReelsPage() {
@@ -35,7 +35,7 @@ export function ReelsPage() {
   const currentUserId = useAppSelector((s) => s.auth.currentUserId);
   const followingIds = useAppSelector((s) => s.auth.followingIds);
   const followingGraph = useAppSelector((s) => s.auth.followingGraph);
-  const dispatch = useAppDispatch();
+  const followUser = useFollowUser();
 
   const [activeIdx, setActiveIdx] = useState(0);
   const [playing, setPlaying] = useState(true);
@@ -221,14 +221,9 @@ export function ReelsPage() {
                 <Button
                   size="sm"
                   variant={isFollowing ? 'secondary' : 'primary'}
-                  onClick={() => {
-                    dispatch(toggleFollowUser(author.id));
-                    toast.success(
-                      isFollowing
-                        ? `Unfollowed ${author.displayName}`
-                        : `Following ${author.displayName}`
-                    );
-                  }}
+                  onClick={() =>
+                    void followUser(author.id, !isFollowing, author.displayName)
+                  }
                   className="h-7 px-2.5 text-xs"
                 >
                   {isFollowing ? 'Following' : followsYou ? 'Follow Back' : 'Follow'}

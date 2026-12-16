@@ -1,3 +1,5 @@
+import {readJsonResponse} from '@/src/lib/http';
+
 export async function uploadImage(file: File) {
   const formData = new FormData();
   formData.set('image', file);
@@ -6,10 +8,10 @@ export async function uploadImage(file: File) {
     method: 'POST',
     body: formData,
   });
-  const payload = (await response.json()) as {
+  const payload = await readJsonResponse<{
     url?: string;
     error?: string;
-  };
+  }>(response, 'Image upload');
 
   if (!response.ok || !payload.url) {
     throw new Error(payload.error ?? 'Image upload failed.');

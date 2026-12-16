@@ -23,17 +23,17 @@ import {Link, NavLink, useLocation, useNavigate} from 'react-router-dom';
 import {BrandMark} from '@/src/components/shared/BrandMark';
 import {ThemeToggle} from '@/src/components/shared/ThemeToggle';
 import {Avatar} from '@/src/components/ui/Avatar';
+import {NotificationMenu} from '@/src/components/shared/NotificationMenu';
 import {COMMUNITY_SPACES, ROLE_METADATA} from '@/src/constants';
 import {CreatePostModal} from '@/src/features/feed/components/CreatePostModal';
 import {ReportModal} from '@/src/features/feed/components/ReportModal';
 import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
+import {useInboxSummary} from '@/src/hooks/useInboxSummary';
 import {useAutoRevealScroll} from '@/src/hooks/useAutoRevealScroll';
 import {cn} from '@/src/lib/cn';
 import {
   selectCurrentUser,
   selectFeedCategory,
-  selectUnreadMessagesCount,
-  selectUnreadNotificationsCount,
   selectUsers,
 } from '@/src/store/selectors';
 import {switchRole} from '@/src/store/slices/authSlice';
@@ -58,8 +58,8 @@ export function SocialLayout({children}: {children: ReactNode}) {
   const users = useAppSelector(selectUsers);
   const currentUser = useAppSelector(selectCurrentUser);
   const activeCategory = useAppSelector(selectFeedCategory);
-  const unreadNotifications = useAppSelector(selectUnreadNotificationsCount);
-  const unreadMessages = useAppSelector(selectUnreadMessagesCount);
+  const {unreadNotifications, unreadMessages, refresh: refreshInbox} =
+    useInboxSummary();
   const savedCount = useAppSelector((s) => s.feed.savedPostIds.length);
   const searchQuery = useAppSelector((s) => s.ui.activeSearchQuery);
 
@@ -106,6 +106,7 @@ export function SocialLayout({children}: {children: ReactNode}) {
     {label: 'Explore', path: '/explore', icon: Compass},
     {label: 'Reels', path: '/reels', icon: Film},
     {label: 'Messages', path: '/messages', icon: MessageCircle},
+    {label: 'Alerts', path: '/notifications', icon: Bell},
     {label: 'Profile', path: '/profile', icon: User},
   ];
 
@@ -502,18 +503,10 @@ export function SocialLayout({children}: {children: ReactNode}) {
                 </span>
               )}
             </Link>
-            <Link
-              to="/notifications"
-              aria-label="Notifications"
-              className="relative grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#0D172B] dark:text-slate-300"
-            >
-              <Bell className="h-4.5 w-4.5" />
-              {unreadNotifications > 0 && (
-                <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white">
-                  {unreadNotifications}
-                </span>
-              )}
-            </Link>
+            <NotificationMenu
+              unreadCount={unreadNotifications}
+              onNotificationsRead={refreshInbox}
+            />
             {currentUser && (
               <Link
                 to="/profile"
@@ -600,7 +593,7 @@ export function SocialLayout({children}: {children: ReactNode}) {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 grid h-14 grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-[#081022]/95"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 grid h-14 grid-cols-6 border-t border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-[#081022]/95"
       >
         {mobileTabs.map((tab) => {
           const Icon = tab.icon;
@@ -616,15 +609,27 @@ export function SocialLayout({children}: {children: ReactNode}) {
               }}
               className={({isActive}) =>
                 cn(
-                  'flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors',
+                  'flex min-w-0 flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors',
                   isActive && !(tab.path === '/' && isSavedView)
                     ? 'text-blue-600 dark:text-cyan-400'
                     : 'text-slate-500 dark:text-slate-400'
                 )
               }
             >
-              <Icon className="h-5 w-5" />
-              <span>{tab.label}</span>
+              <span className="relative">
+                <Icon className="h-5 w-5" />
+                {tab.path === '/messages' && unreadMessages > 0 && (
+                  <span className="absolute -right-2 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-blue-600 px-1 text-[9px] font-bold text-white">
+                    {unreadMessages > 99 ? '99+' : unreadMessages}
+                  </span>
+                )}
+                {tab.path === '/notifications' && unreadNotifications > 0 && (
+                  <span className="absolute -right-2 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-blue-600 px-1 text-[9px] font-bold text-white">
+                    {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                  </span>
+                )}
+              </span>
+              <span className="max-w-full truncate">{tab.label}</span>
             </NavLink>
           );
         })}

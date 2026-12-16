@@ -13,6 +13,7 @@ import {
   GraduationCap,
   Grid,
   Link as LinkIcon,
+  LockKeyhole,
   MapPin,
   MessageCircle,
   Settings,
@@ -37,25 +38,25 @@ import {VerifiedBadge} from '@/src/components/shared/VerifiedBadge';
 import {Avatar} from '@/src/components/ui/Avatar';
 import {Button} from '@/src/components/ui/Button';
 import {EmptyState} from '@/src/components/ui/EmptyState';
+import {ImageViewer, type ViewableImage} from '@/src/components/ui/ImageViewer';
 import {Modal} from '@/src/components/ui/Modal';
 import {PostCard} from '@/src/features/feed/components/PostCard';
 import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
+import {useFollowUser} from '@/src/hooks/useFollowUser';
 import {useDocumentMeta} from '@/src/hooks/useDocumentMeta';
 import {cn} from '@/src/lib/cn';
 import {uploadImage} from '@/src/lib/media';
 import {type EditProfileFormValues, editProfileSchema} from '@/src/schemas';
 import {
   blockUser,
-  toggleFollowUser,
   unblockUser,
   updateCurrentProfile,
 } from '@/src/store/slices/authSlice';
-import {openOrCreateDirectConversation} from '@/src/store/slices/messagingSlice';
 import {pushNotification} from '@/src/store/slices/notificationsSlice';
-import {PostItem, UserRole} from '@/src/types';
+import {UserRole} from '@/src/types';
 import {formatCompactNumber} from '@/src/utils/format';
 
-type ProfileTab = 'posts' | 'reels' | 'tagged' | 'saved';
+type ProfileTab = 'posts' | 'photos' | 'reels' | 'tagged' | 'saved';
 
 const GENDER_OPTIONS = [
   'Prefer not to say',
@@ -85,6 +86,7 @@ export function ProfilePage() {
   const {userId: routeUserId} = useParams<{userId?: string}>();
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
+  const followUser = useFollowUser();
 
   const users = useAppSelector((s) => s.auth.users);
   const hydrationStatus = useAppSelector((s) => s.auth.hydrationStatus);
@@ -111,7 +113,10 @@ export function ProfilePage() {
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
   const [editOpen, setEditOpen] = useState(false);
   const [followModal, setFollowModal] = useState<'followers' | 'following' | null>(null);
-  const [selectedPost, setSelectedPost] = useState<PostItem | null>(null);
+  const [imageViewer, setImageViewer] = useState<{
+    images: ViewableImage[];
+    activeIndex: number;
+  } | null>(null);
   const [hoverFollowBtn, setHoverFollowBtn] = useState(false);
 
   const [draftAvatarUrl, setDraftAvatarUrl] = useState<string | undefined>(user?.avatarUrl);
@@ -273,45 +278,84 @@ export function ProfilePage() {
   const followsYou = !isOwnProfile && (followingGraph[user.id] ?? []).includes(currentUserId);
   const isMutual = isFollowing && followsYou;
   const isBlocked = !isOwnProfile && blockedUserIds.includes(user.id);
+  const isPrivateLocked = user.isPrivate && !isOwnProfile && !isFollowing;
 
   const userPosts = posts.filter((p) => p.authorId === user.id && p.status === 'published');
+  const userVideoPosts = userPosts.filter((post) =>
+    post.media.some((media) => media.type === 'video' && media.url)
+  );
+  const profilePhotos = userPosts.flatMap((post) =>
+    post.media.flatMap((media) =>
+      media.type === 'image' && media.url
+        ? [{id: `${post.id}:${media.id}`, url: media.url, alt: media.alt}]
+        : []
+    )
+  );
   const savedPosts = isOwnProfile ? posts.filter((p) => savedPostIds.includes(p.id)) : [];
   const taggedPosts = posts
     .filter((p) => p.authorId !== user.id && p.status === 'published')
     .slice(0, 2);
 
-  const handleToggleFollow = (targetId: string, targetName: string) => {
+  const handleToggleFollow = async (targetId: string, targetName: string) => {
     const currentlyFollowing = followingIds.includes(targetId);
-    dispatch(toggleFollowUser(targetId));
-    if (currentlyFollowing) {
-      toast.info(`Unfollowed ${targetName}`);
-    } else {
-      toast.success(`Following ${targetName}`);
-      if (currentUser) {
-        dispatch(
-          pushNotification({
-            id: `not_follow_${Date.now()}`,
-            actorId: currentUser.id,
-            type: 'follow',
-            title: `You started following ${targetName}`,
-            description: 'Their latest visual posts will appear in your Following feed.',
-            createdAt: new Date().toISOString(),
-            isRead: true,
-            targetPath: `/profile/${targetId}`,
-          })
-        );
-      }
+    const shouldFollow = !currentlyFollowing;
+    if (!(await followUser(targetId, shouldFollow, targetName)) || !shouldFollow) {
+      return;
+    }
+
+    if (currentUser) {
+      dispatch(
+        pushNotification({
+          id: `not_follow_${Date.now()}`,
+          actorId: currentUser.id,
+          type: 'follow',
+          title: `You started following ${targetName}`,
+          description: 'Their latest visual posts will appear in your Following feed.',
+          createdAt: new Date().toISOString(),
+          isRead: true,
+          targetPath: `/profile/${targetId}`,
+        })
+      );
+      void fetch('/api/notifications', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          type: 'FOLLOW',
+          targetName,
+          targetPath: `/profile/${targetId}`,
+        }),
+      })
+        .then((response) => {
+          if (!response.ok) throw new Error('Unable to save follow activity.');
+        })
+        .catch((error) => {
+          console.error('Unable to save follow activity.', error);
+          toast.error('Unable to save this activity to notifications.');
+        });
     }
   };
 
-  const handleMessageUser = () => {
-    dispatch(
-      openOrCreateDirectConversation({
-        currentUserId,
-        targetUserId: user.id,
-      })
-    );
-    navigate('/messages');
+  const handleMessageUser = async () => {
+    try {
+      const response = await fetch('/api/messages', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({participantIds: [user.id]}),
+      });
+      const data = (await response.json()) as {
+        conversationId?: string;
+        error?: string;
+      };
+      if (!response.ok || !data.conversationId) {
+        throw new Error(data.error || 'Unable to start a conversation.');
+      }
+      navigate(`/messages?conversationId=${encodeURIComponent(data.conversationId)}`);
+    } catch (error) {
+      console.error('Unable to start a direct conversation.', error);
+      toast.error(
+        error instanceof Error ? error.message : 'Unable to start a conversation.'
+      );
+    }
   };
 
   const handleToggleBlock = () => {
@@ -459,6 +503,8 @@ export function ProfilePage() {
   const tabContent =
     activeTab === 'posts'
       ? userPosts
+      : activeTab === 'reels'
+      ? userVideoPosts
       : activeTab === 'saved'
       ? savedPosts
       : activeTab === 'tagged'
@@ -468,12 +514,14 @@ export function ProfilePage() {
   const profileTabs = isOwnProfile
     ? ([
         {id: 'posts' as const, label: 'Posts', icon: Grid},
+        {id: 'photos' as const, label: 'Photos', icon: Camera},
         {id: 'reels' as const, label: 'Reels', icon: Film},
         {id: 'tagged' as const, label: 'Tagged', icon: Tag},
         {id: 'saved' as const, label: 'Saved (Private)', icon: Bookmark},
       ] as const)
     : ([
         {id: 'posts' as const, label: 'Posts', icon: Grid},
+        {id: 'photos' as const, label: 'Photos', icon: Camera},
         {id: 'reels' as const, label: 'Reels', icon: Film},
         {id: 'tagged' as const, label: 'Tagged', icon: Tag},
       ] as const);
@@ -539,12 +587,33 @@ export function ProfilePage() {
       <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800/80 dark:bg-[#0B1426]">
         <div className="group relative h-44 sm:h-72 bg-gradient-to-r from-blue-700 to-cyan-600">
           {user.coverUrl && (
-            <img
-              src={user.coverUrl}
-              alt={`${user.displayName} cover`}
-              referrerPolicy="no-referrer"
-              className="h-full w-full object-cover"
-            />
+            isPrivateLocked ? (
+              <img
+                src={user.coverUrl}
+                alt={`${user.displayName} cover`}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  setImageViewer({
+                    images: [{url: user.coverUrl!, alt: `${user.displayName} cover`}],
+                    activeIndex: 0,
+                  })
+                }
+                aria-label={`View ${user.displayName}'s cover photo`}
+                className="absolute inset-0 h-full w-full cursor-zoom-in"
+              >
+                <img
+                  src={user.coverUrl}
+                  alt={`${user.displayName} cover`}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              </button>
+            )
           )}
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/35 via-transparent to-transparent" />
           {isOwnProfile && (
@@ -563,12 +632,33 @@ export function ProfilePage() {
         <div className="px-5 pb-6">
           <div className="-mt-16 flex flex-wrap items-end justify-between gap-4 sm:-mt-20">
             <div className="relative">
-              <Avatar
-                name={user.displayName}
-                src={user.avatarUrl}
-                size="2xl"
-                className="rounded-full ring-4 ring-white shadow-lg dark:ring-[#0B1426]"
-              />
+              {user.avatarUrl && !isPrivateLocked ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setImageViewer({
+                      images: [{url: user.avatarUrl!, alt: `${user.displayName} profile photo`}],
+                      activeIndex: 0,
+                    })
+                  }
+                  aria-label={`View ${user.displayName}'s profile photo`}
+                  className="rounded-full cursor-zoom-in"
+                >
+                  <Avatar
+                    name={user.displayName}
+                    src={user.avatarUrl}
+                    size="2xl"
+                    className="rounded-full ring-4 ring-white shadow-lg dark:ring-[#0B1426]"
+                  />
+                </button>
+              ) : (
+                <Avatar
+                  name={user.displayName}
+                  src={user.avatarUrl}
+                  size="2xl"
+                  className="rounded-full ring-4 ring-white shadow-lg dark:ring-[#0B1426]"
+                />
+              )}
               {isOwnProfile && (
                 <button
                   type="button"
@@ -688,6 +778,12 @@ export function ProfilePage() {
               <h1 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
                 {user.displayName}
               </h1>
+              {user.isPrivate && (
+                <LockKeyhole
+                  className="h-4 w-4 text-slate-500 dark:text-slate-400"
+                  aria-label="Private account"
+                />
+              )}
               <VerifiedBadge role={user.role} isVerified={user.isVerified} size="md" />
               {!isOwnProfile && isMutual && (
                 <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
@@ -890,7 +986,7 @@ export function ProfilePage() {
         ))}
       </div>
 
-      {/* Grid View */}
+      {/* Profile Content */}
       {isBlocked ? (
         <EmptyState
           icon={ShieldBan}
@@ -902,54 +998,84 @@ export function ProfilePage() {
             </Button>
           }
         />
+      ) : isPrivateLocked ? (
+        <EmptyState
+          icon={LockKeyhole}
+          title={`@${user.username} has a private account`}
+          description="Follow this account to see its posts and profile gallery."
+          action={
+            <Button onClick={() => void handleToggleFollow(user.id, user.displayName)}>
+              <UserPlus className="h-4 w-4" />
+              Follow to view posts
+            </Button>
+          }
+        />
+      ) : activeTab === 'photos' && profilePhotos.length > 0 ? (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {profilePhotos.map((photo, index) => (
+            <button
+              key={photo.id}
+              type="button"
+              onClick={() =>
+                setImageViewer({
+                  images: profilePhotos.map(({url, alt}) => ({url, alt})),
+                  activeIndex: index,
+                })
+              }
+              aria-label={`View photo: ${photo.alt}`}
+              className="group relative aspect-square overflow-hidden rounded-xl border border-slate-200 bg-slate-100 text-left dark:border-slate-800 dark:bg-slate-900 cursor-zoom-in"
+            >
+              <img
+                src={photo.url}
+                alt={photo.alt}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+              />
+            </button>
+          ))}
+        </div>
       ) : tabContent.length === 0 ? (
         <EmptyState
-          icon={activeTab === 'saved' ? Bookmark : Grid}
+          icon={
+            activeTab === 'saved'
+              ? Bookmark
+              : activeTab === 'photos'
+              ? Camera
+              : activeTab === 'reels'
+              ? Film
+              : Grid
+          }
           title={`No ${activeTab} items yet`}
           description={
             activeTab === 'saved'
               ? 'Posts you bookmark from your feed appear privately here.'
-              : 'Published items in this section will display in a 3-column gallery.'
+              : activeTab === 'reels'
+              ? 'Video posts you publish will appear in this section.'
+              : activeTab === 'photos'
+              ? 'Photos from your posts will appear in this gallery.'
+              : 'Published posts in this section will appear here.'
           }
         />
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <div className="space-y-4">
           {tabContent.map((post) => (
-            <button
-              key={post.id}
-              type="button"
-              onClick={() => setSelectedPost(post)}
-              className="group relative aspect-square overflow-hidden rounded-xl border border-slate-200 bg-slate-100 text-left dark:border-slate-800 dark:bg-slate-900 cursor-pointer"
-            >
-              {post.media[0]?.url ? (
-                <img
-                  src={post.media[0].url}
-                  alt={post.media[0].alt}
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center p-4 text-xs text-slate-600 dark:text-slate-300">
-                  <p className="line-clamp-4">{post.caption}</p>
-                </div>
-              )}
-              <div className="absolute inset-0 flex items-end bg-gradient-to-t from-black/75 via-transparent to-transparent p-3 opacity-0 group-hover:opacity-100 transition-opacity">
-                <p className="line-clamp-2 text-xs text-white">{post.caption}</p>
-              </div>
-            </button>
+            <PostCard key={post.id} post={post} />
           ))}
         </div>
       )}
 
-      {/* Post Inspection Modal */}
-      <Modal
-        open={Boolean(selectedPost)}
-        onClose={() => setSelectedPost(null)}
-        title="Post Details"
-        maxWidthClass="max-w-xl"
-      >
-        {selectedPost && <PostCard post={selectedPost} />}
-      </Modal>
+      {imageViewer && (
+        <ImageViewer
+          images={imageViewer.images}
+          activeIndex={imageViewer.activeIndex}
+          onClose={() => setImageViewer(null)}
+          onChange={(activeIndex) =>
+            setImageViewer((current) =>
+              current ? {...current, activeIndex} : current
+            )
+          }
+        />
+      )}
 
       {/* Upgraded Edit Profile Modal (Own Profile Only) */}
       {isOwnProfile && (

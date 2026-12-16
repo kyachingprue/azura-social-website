@@ -3,7 +3,7 @@ import {io, type Socket} from 'socket.io-client';
 let socket: Socket | undefined;
 
 export function connectRealtime(token: string) {
-  if (socket?.connected) return socket;
+  if (socket?.active) return socket;
 
   socket = io(process.env.NEXT_PUBLIC_SOCKET_URL ?? window.location.origin, {
     auth: {token},

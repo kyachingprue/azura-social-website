@@ -14,7 +14,6 @@ import {Avatar} from '@/src/components/ui/Avatar';
 import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
 import {useCreatePostMutation} from '@/src/mutations';
 import {
-  isGoogleDriveVideoUrl,
   toGoogleDriveVideoUrl,
   uploadImage,
 } from '@/src/lib/media';
@@ -23,6 +22,9 @@ import {setCreatePostOpen} from '@/src/store/slices/uiSlice';
 import {FeedCategory, PostMedia} from '@/src/types';
 
 type ComposerCategory = Exclude<FeedCategory, 'all' | 'following' | 'saved'>;
+
+const MAX_IMAGES = 5;
+const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
 
 export function FeedComposerCard() {
   const dispatch = useAppDispatch();
@@ -36,36 +38,57 @@ export function FeedComposerCard() {
   const [showExtras, setShowExtras] = useState(false);
   const [showVideoUrl, setShowVideoUrl] = useState(false);
   const [videoUrl, setVideoUrl] = useState('');
-  const [attachedMedia, setAttachedMedia] = useState<{
+  const [attachedImages, setAttachedImages] = useState<Array<{
+    id: string;
     url: string;
-    type: 'image' | 'video';
     name: string;
-    file?: File;
-  } | null>(null);
+    file: File;
+    uploadedUrl?: string;
+  }>>([]);
+  const [isUploadingImages, setIsUploadingImages] = useState(false);
+  const [imageUploadProgress, setImageUploadProgress] = useState<number | null>(
+    null
+  );
 
   const firstName = currentUser?.displayName.split(' ')[0] || 'there';
 
   const handleFileSelect = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      toast.error('Choose an image file.');
-      return;
-    }
-    setAttachedMedia({
-      url: URL.createObjectURL(file),
-      type: 'image',
-      name: file.name,
-      file,
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    const validFiles = files.filter((file) => {
+      if (!file.type.startsWith('image/')) {
+        toast.error(`${file.name}: choose an image file.`);
+        return false;
+      }
+      if (file.size > MAX_IMAGE_SIZE) {
+        toast.error(`${file.name}: images must be 10 MB or less.`);
+        return false;
+      }
+      return true;
     });
+    const remaining = MAX_IMAGES - attachedImages.length;
+    const selectedFiles = validFiles.slice(0, remaining);
+    if (selectedFiles.length < validFiles.length) {
+      toast.info(`You can add up to ${MAX_IMAGES} images per post.`);
+    }
+    setAttachedImages((previous) => [
+      ...previous,
+      ...selectedFiles.map((file) => ({
+        id: `image_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+        url: URL.createObjectURL(file),
+        name: file.name,
+        file,
+      })),
+    ]);
     setVideoUrl('');
     setShowVideoUrl(false);
-    e.target.value = '';
   };
 
   const handlePublish = async () => {
     const trimmed = caption.trim();
-    if (!trimmed && !attachedMedia) {
+    if (!trimmed && attachedImages.length === 0 && !videoUrl.trim()) {
       toast.info('Write something or attach media to publish a post.');
       return;
     }
@@ -78,40 +101,51 @@ export function FeedComposerCard() {
       return;
     }
 
-    let mediaUrl = normalizedVideoUrl;
-    if (attachedMedia?.file) {
-      try {
-        mediaUrl = await uploadImage(attachedMedia.file);
-      } catch (error) {
-        toast.error(
-          error instanceof Error ? error.message : 'Image upload failed.'
-        );
-        return;
+    const uploadedImages: string[] = [];
+    try {
+      setIsUploadingImages(true);
+      setImageUploadProgress(attachedImages.length > 0 ? 0 : null);
+      for (const [index, image] of attachedImages.entries()) {
+        setImageUploadProgress(index + 1);
+        const uploadedUrl =
+          image.uploadedUrl ?? (await uploadImage(image.file));
+        uploadedImages.push(uploadedUrl);
+        if (!image.uploadedUrl) {
+          setAttachedImages((previous) =>
+            previous.map((item) =>
+              item.id === image.id ? {...item, uploadedUrl} : item
+            )
+          );
+        }
       }
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Image upload failed.'
+      );
+      return;
+    } finally {
+      setIsUploadingImages(false);
+      setImageUploadProgress(null);
     }
 
-    const media: PostMedia[] =
-      attachedMedia && mediaUrl
-        ? [
-            {
-              id: `med_${Date.now()}`,
-              type: attachedMedia.type,
-              url: mediaUrl,
-              alt: trimmed.slice(0, 80) || attachedMedia.name,
-              aspectRatio: '16:9',
-            },
-          ]
-        : normalizedVideoUrl
-          ? [
-              {
-                id: `med_${Date.now()}`,
-                type: 'video',
-                url: normalizedVideoUrl,
-                alt: trimmed.slice(0, 80) || 'Google Drive video',
-                aspectRatio: '16:9',
-              },
-            ]
-          : [];
+    const media: PostMedia[] = [
+      ...uploadedImages.map((url, index) => ({
+        id: `med_${Date.now()}_${index}`,
+        type: 'image' as const,
+        url,
+        alt: trimmed.slice(0, 80) || attachedImages[index].name,
+        aspectRatio: '4:3' as const,
+      })),
+      ...(normalizedVideoUrl
+        ? [{
+            id: `med_${Date.now()}_video`,
+            type: 'video' as const,
+            url: normalizedVideoUrl,
+            alt: trimmed.slice(0, 80) || 'Google Drive video',
+            aspectRatio: '16:9' as const,
+          }]
+        : []),
+    ];
 
     const extractedTags = (trimmed.match(/#[a-zA-Z0-9_]+/g) || []).map((t) =>
       t.slice(1)
@@ -135,7 +169,8 @@ export function FeedComposerCard() {
 
     setCaption('');
     setLocation('');
-    setAttachedMedia(null);
+    attachedImages.forEach((image) => URL.revokeObjectURL(image.url));
+    setAttachedImages([]);
     setVideoUrl('');
     setShowExtras(false);
     setShowVideoUrl(false);
@@ -161,40 +196,40 @@ export function FeedComposerCard() {
             className="w-full resize-none rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-[#081022] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-cyan-500"
           />
 
-          {attachedMedia && (
-            <div className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
-              {attachedMedia.type === 'video' ? (
-                isGoogleDriveVideoUrl(attachedMedia.url) ? (
-                  <iframe
-                    src={attachedMedia.url}
-                    title={attachedMedia.name}
-                    allow="autoplay; encrypted-media; picture-in-picture"
-                    allowFullScreen
-                    className="aspect-video w-full"
-                  />
-                ) : (
-                  <video
-                    src={attachedMedia.url}
-                    controls
-                    className="max-h-56 w-full object-cover"
-                  />
-                )
-              ) : (
-                <img
-                  src={attachedMedia.url}
-                  alt={attachedMedia.name}
-                  className="max-h-56 w-full object-cover"
-                />
-              )}
-              <button
-                type="button"
-                onClick={() => setAttachedMedia(null)}
-                aria-label="Remove media attachment"
-                className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-slate-950/75 text-white hover:bg-red-600 cursor-pointer transition-colors"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
+          {attachedImages.length > 0 && (
+            <>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {attachedImages.length}/{MAX_IMAGES} images selected
+              </p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {attachedImages.map((image) => (
+                  <div
+                    key={image.id}
+                    className="group relative aspect-square overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800"
+                  >
+                    <img
+                      src={image.url}
+                      alt={image.name}
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        URL.revokeObjectURL(image.url);
+                        setAttachedImages((previous) =>
+                          previous.filter((item) => item.id !== image.id)
+                        );
+                      }}
+                      disabled={isUploadingImages || createMutation.isPending}
+                      aria-label={`Remove ${image.name}`}
+                      className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-slate-950/75 text-white hover:bg-red-600 cursor-pointer transition-colors"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
 
           {showExtras && (
@@ -227,7 +262,6 @@ export function FeedComposerCard() {
                 value={videoUrl}
                 onChange={(event) => {
                   setVideoUrl(event.target.value);
-                  setAttachedMedia(null);
                 }}
                 placeholder="Paste a Google Drive video link"
                 className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#081022] dark:text-slate-100"
@@ -242,6 +276,7 @@ export function FeedComposerCard() {
             ref={fileInputRef}
             type="file"
             accept="image/*"
+            multiple
             onChange={handleFileSelect}
             className="hidden"
           />
@@ -303,10 +338,20 @@ export function FeedComposerCard() {
             <button
               type="button"
               onClick={handlePublish}
-              disabled={createMutation.isPending}
+              disabled={
+                isUploadingImages ||
+                createMutation.isPending ||
+                attachedImages.length >= MAX_IMAGES
+              }
               className="ml-auto inline-flex h-8.5 items-center justify-center rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 px-5 text-xs font-semibold text-white shadow-xs hover:from-blue-700 hover:to-blue-600 disabled:opacity-60 transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
-              {createMutation.isPending ? 'Posting...' : 'Post'}
+              {isUploadingImages
+                ? imageUploadProgress === null
+                  ? 'Publishing...'
+                  : `Uploading ${imageUploadProgress}/${attachedImages.length}...`
+                : createMutation.isPending
+                  ? 'Posting...'
+                  : 'Post'}
             </button>
           </div>
         </div>

@@ -2,7 +2,7 @@
 
 import {useSession} from 'next-auth/react';
 import {useEffect} from 'react';
-import {useAppDispatch} from '@/src/hooks/useAppStore';
+import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
 import {
   addUsers,
   failSessionHydration,
@@ -33,6 +33,7 @@ interface DatabaseUser {
   isVerified: boolean;
   isPrivate: boolean;
   createdAt: string;
+  following: Array<{followingId: string}>;
   _count: {
     followers: number;
     following: number;
@@ -56,6 +57,7 @@ interface DatabasePost {
     username: string | null;
     image: string | null;
     isVerified: boolean;
+    isPrivate: boolean;
   };
   media: Array<{
     id: string;
@@ -141,7 +143,7 @@ function toAuthorProfile(user: DatabasePost['author']): UserProfile {
     avatarUrl: user.image ?? undefined,
     bio: '',
     isVerified: user.isVerified,
-    isPrivate: false,
+    isPrivate: user.isPrivate,
     status: 'active',
     followersCount: 0,
     followingCount: 0,
@@ -185,6 +187,7 @@ function toBasicProfile(
 export function SessionSync() {
   const {data: session, status} = useSession();
   const dispatch = useAppDispatch();
+  const followingIds = useAppSelector((state) => state.auth.followingIds);
 
   useEffect(() => {
     if (status !== 'authenticated' || !session?.user) return;
@@ -209,9 +212,19 @@ export function SessionSync() {
           user: profile,
           users: [profile],
           role: profile.role,
+          followingIds: user.following.map((follow) => follow.followingId),
         })
       );
     };
+
+    void loadUser().catch((error) => {
+      console.error('Unable to load authenticated user data.', error);
+      dispatch(failSessionHydration());
+    });
+  }, [dispatch, session, status]);
+
+  useEffect(() => {
+    if (status !== 'authenticated' || !session?.user) return;
 
     const loadPosts = async () => {
       const response = await fetch('/api/posts');
@@ -230,14 +243,10 @@ export function SessionSync() {
       dispatch(hydratePosts(posts.map(toPostItem)));
     };
 
-    void loadUser().catch((error) => {
-      console.error('Unable to load authenticated user data.', error);
-      dispatch(failSessionHydration());
-    });
     void loadPosts().catch((error) => {
       console.error('Unable to load authenticated posts.', error);
     });
-  }, [dispatch, session, status]);
+  }, [dispatch, followingIds, session, status]);
 
   return null;
 }

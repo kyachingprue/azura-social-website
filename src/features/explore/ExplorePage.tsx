@@ -3,7 +3,6 @@
 import {Compass, Heart, MessageCircle, Search, TrendingUp} from 'lucide-react';
 import {useMemo, useState} from 'react';
 import {Link} from 'react-router-dom';
-import {toast} from 'sonner';
 import {VerifiedBadge} from '@/src/components/shared/VerifiedBadge';
 import {Avatar} from '@/src/components/ui/Avatar';
 import {Button} from '@/src/components/ui/Button';
@@ -12,9 +11,9 @@ import {Modal} from '@/src/components/ui/Modal';
 import {TRENDING_HASHTAGS} from '@/src/constants';
 import {PostCard} from '@/src/features/feed/components/PostCard';
 import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
+import {useFollowUser} from '@/src/hooks/useFollowUser';
 import {useDocumentMeta} from '@/src/hooks/useDocumentMeta';
 import {cn} from '@/src/lib/cn';
-import {toggleFollowUser} from '@/src/store/slices/authSlice';
 import {setActiveSearchQuery} from '@/src/store/slices/uiSlice';
 import {PostItem} from '@/src/types';
 import {formatCompactNumber} from '@/src/utils/format';
@@ -25,6 +24,7 @@ export function ExplorePage() {
   useDocumentMeta('Explore', 'Discover trending photography, architecture, hashtags, and creators.');
 
   const dispatch = useAppDispatch();
+  const followUser = useFollowUser();
   const query = useAppSelector((s) => s.ui.activeSearchQuery);
   const posts = useAppSelector((s) => s.feed.posts);
   const users = useAppSelector((s) => s.auth.users);
@@ -53,6 +53,15 @@ export function ExplorePage() {
     const q = query.trim().toLowerCase().replace(/^#/, '');
     return posts
       .filter((p) => p.status === 'published')
+      .filter((post) => {
+        const author = users.find((user) => user.id === post.authorId);
+        if (!author) return false;
+        return (
+          !author.isPrivate ||
+          author.id === currentUserId ||
+          followingIds.includes(author.id)
+        );
+      })
       .filter((p) => (tab === 'trending' ? true : p.category === tab))
       .filter((p) => {
         if (!q) return true;
@@ -62,7 +71,7 @@ export function ExplorePage() {
           (p.location || '').toLowerCase().includes(q)
         );
       });
-  }, [posts, tab, query]);
+  }, [posts, users, currentUserId, followingIds, tab, query]);
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 space-y-6">
@@ -155,14 +164,9 @@ export function ExplorePage() {
                 <Button
                   size="sm"
                   variant={isFollowing ? 'secondary' : 'primary'}
-                  onClick={() => {
-                    dispatch(toggleFollowUser(account.id));
-                    toast.success(
-                      isFollowing
-                        ? `Unfollowed ${account.displayName}`
-                        : `Following ${account.displayName}`
-                    );
-                  }}
+                  onClick={() =>
+                    void followUser(account.id, !isFollowing, account.displayName)
+                  }
                 >
                   {isFollowing ? 'Following' : followsYou ? 'Follow Back' : 'Follow'}
                 </Button>

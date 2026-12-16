@@ -17,7 +17,15 @@ export async function POST(request: Request) {
     );
   }
 
-  const formData = await request.formData();
+  let formData: FormData;
+  try {
+    formData = await request.formData();
+  } catch {
+    return NextResponse.json(
+      {error: 'Image upload request is invalid.'},
+      {status: 400}
+    );
+  }
   const file = formData.get('image');
 
   if (!(file instanceof File)) {
