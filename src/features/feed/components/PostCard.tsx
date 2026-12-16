@@ -68,6 +68,7 @@ export function PostCard({post}: {post: PostItem}) {
   const isFollowing = followingIds.includes(author.id);
   const followsYou = (followingGraph[author.id] ?? []).includes(currentUserId);
   const isOwnPost = author.id === currentUserId;
+  const hasVideoMedia = post.media.some((item) => item.type === 'video');
   const viewableMedia = post.media.flatMap((item) =>
     item.type === 'image' && item.url
       ? [{id: item.id, url: item.url, alt: item.alt}]
@@ -108,6 +109,21 @@ export function PostCard({post}: {post: PostItem}) {
     setReplyText('');
     setReplyingToId(null);
   };
+
+  const captionContent = (
+    <div className="space-y-1.5">
+      <p className="text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+        {post.caption}
+      </p>
+      {post.hashtags.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-blue-600 dark:text-cyan-400">
+          {post.hashtags.map((tag) => (
+            <span key={tag}>#{tag}</span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <article className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs transition-colors dark:border-slate-800/80 dark:bg-[#0B1426]">
@@ -243,19 +259,7 @@ export function PostCard({post}: {post: PostItem}) {
         </div>
       </div>
 
-      {/* Caption & Hashtags Above Media (matching reference layout) */}
-      <div className="mt-3 space-y-1.5">
-        <p className="text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-          {post.caption}
-        </p>
-        {post.hashtags.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-blue-600 dark:text-cyan-400">
-            {post.hashtags.map((tag) => (
-              <span key={tag}>#{tag}</span>
-            ))}
-          </div>
-        )}
-      </div>
+      {!hasVideoMedia && <div className="mt-3">{captionContent}</div>}
 
       {/* Embedded Link Preview Card (when post has linkPreview) */}
       {post.linkPreview && (
@@ -367,12 +371,12 @@ export function PostCard({post}: {post: PostItem}) {
               ))}
             </div>
           ) : (
-            <div className="overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100 dark:border-slate-800 dark:bg-[#081022]">
+            <div className="mx-auto w-full max-w-2xl overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100 dark:border-slate-800 dark:bg-[#081022]">
               {post.media[0].type === 'video' && post.media[0].url ? (
                 <VideoPlayer
                   src={post.media[0].url}
                   title={post.media[0].alt}
-                  className="max-h-[460px]"
+                  className="max-h-[360px]"
                 />
               ) : (
                 <button
@@ -405,6 +409,18 @@ export function PostCard({post}: {post: PostItem}) {
               </motion.div>
             )}
           </AnimatePresence>
+        </div>
+      )}
+
+      {hasVideoMedia && (
+        <div className="mt-3 space-y-2">
+          {captionContent}
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+            <span className="rounded-md bg-slate-100 px-2 py-1 font-semibold capitalize dark:bg-slate-800">
+              {post.category}
+            </span>
+            {post.location && <span>{post.location}</span>}
+          </div>
         </div>
       )}
 

@@ -1057,7 +1057,7 @@ export function ProfilePage() {
           }
         />
       ) : (
-        <div className="space-y-4">
+        <div className={cn('space-y-4', activeTab === 'reels' && 'mx-auto max-w-3xl')}>
           {tabContent.map((post) => (
             <PostCard key={post.id} post={post} />
           ))}
