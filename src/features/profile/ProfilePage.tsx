@@ -27,6 +27,7 @@ import {
   UserCheck,
   UserMinus,
   UserPlus,
+  Play,
 } from 'lucide-react';
 import {type ChangeEvent, useCallback, useMemo, useRef, useState} from 'react';
 import {useDropzone} from 'react-dropzone';
@@ -45,7 +46,7 @@ import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
 import {useFollowUser} from '@/src/hooks/useFollowUser';
 import {useDocumentMeta} from '@/src/hooks/useDocumentMeta';
 import {cn} from '@/src/lib/cn';
-import {uploadImage} from '@/src/lib/media';
+import {isGoogleDriveVideoUrl, uploadImage} from '@/src/lib/media';
 import {type EditProfileFormValues, editProfileSchema} from '@/src/schemas';
 import {
   blockUser,
@@ -116,6 +117,10 @@ export function ProfilePage() {
   const [imageViewer, setImageViewer] = useState<{
     images: ViewableImage[];
     activeIndex: number;
+  } | null>(null);
+  const [selectedProfileVideo, setSelectedProfileVideo] = useState<{
+    url: string;
+    alt: string;
   } | null>(null);
   const [hoverFollowBtn, setHoverFollowBtn] = useState(false);
 
@@ -283,6 +288,13 @@ export function ProfilePage() {
   const userPosts = posts.filter((p) => p.authorId === user.id && p.status === 'published');
   const userVideoPosts = userPosts.filter((post) =>
     post.media.some((media) => media.type === 'video' && media.url)
+  );
+  const profileVideos = userVideoPosts.flatMap((post) =>
+    post.media.flatMap((media) =>
+      media.type === 'video' && media.url
+        ? [{id: `${post.id}:${media.id}`, url: media.url, alt: media.alt}]
+        : []
+    )
   );
   const profilePhotos = userPosts.flatMap((post) =>
     post.media.flatMap((media) =>
@@ -1034,6 +1046,41 @@ export function ProfilePage() {
             </button>
           ))}
         </div>
+      ) : activeTab === 'reels' && profileVideos.length > 0 ? (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {profileVideos.map((video) => (
+            <button
+              key={video.id}
+              type="button"
+              onClick={() =>
+                setSelectedProfileVideo({url: video.url, alt: video.alt})
+              }
+              aria-label="Play video"
+              className="group relative aspect-square overflow-hidden rounded-xl border border-slate-200 bg-slate-950 dark:border-slate-800"
+            >
+              {isGoogleDriveVideoUrl(video.url) ? (
+                <iframe
+                  src={video.url}
+                  title="Video preview"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  className="pointer-events-none h-full w-full"
+                />
+              ) : (
+                <video
+                  src={video.url}
+                  muted
+                  playsInline
+                  preload="metadata"
+                  className="h-full w-full object-cover"
+                />
+              )}
+              <span className="absolute inset-0 flex items-center justify-center bg-slate-950/15 transition-colors group-hover:bg-slate-950/35">
+                <Play className="h-10 w-10 fill-white text-white drop-shadow" />
+              </span>
+            </button>
+          ))}
+        </div>
       ) : tabContent.length === 0 ? (
         <EmptyState
           icon={
@@ -1076,6 +1123,34 @@ export function ProfilePage() {
           }
         />
       )}
+      <Modal
+        open={Boolean(selectedProfileVideo)}
+        onClose={() => setSelectedProfileVideo(null)}
+        title="Video"
+        maxWidthClass="max-w-4xl"
+      >
+        {selectedProfileVideo &&
+          (isGoogleDriveVideoUrl(selectedProfileVideo.url) ? (
+            <div className="aspect-video overflow-hidden rounded-xl bg-black">
+              <iframe
+                src={selectedProfileVideo.url}
+                title={selectedProfileVideo.alt || 'Video player'}
+                allow="autoplay; encrypted-media; picture-in-picture"
+                allowFullScreen
+                className="h-full w-full"
+              />
+            </div>
+          ) : (
+            <video
+              src={selectedProfileVideo.url}
+              title={selectedProfileVideo.alt}
+              controls
+              autoPlay
+              playsInline
+              className="max-h-[75vh] w-full rounded-xl bg-black object-contain"
+            />
+          ))}
+      </Modal>
 
       {/* Upgraded Edit Profile Modal (Own Profile Only) */}
       {isOwnProfile && (

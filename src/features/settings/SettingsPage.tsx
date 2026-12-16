@@ -1,17 +1,26 @@
 'use client';
 
-import {Lock, ShieldBan, UserCheck} from 'lucide-react';
+import {Lock, LogOut, ShieldBan, UserCheck} from 'lucide-react';
+import {signOut as nextAuthSignOut} from 'next-auth/react';
+import {useState} from 'react';
+import {useNavigate} from 'react-router-dom';
 import {toast} from 'sonner';
 import {ThemeToggle} from '@/src/components/shared/ThemeToggle';
 import {Button} from '@/src/components/ui/Button';
 import {useAppDispatch, useAppSelector} from '@/src/hooks/useAppStore';
 import {useDocumentMeta} from '@/src/hooks/useDocumentMeta';
-import {unblockUser, updateCurrentProfile} from '@/src/store/slices/authSlice';
+import {
+  signOut as clearAuthSession,
+  unblockUser,
+  updateCurrentProfile,
+} from '@/src/store/slices/authSlice';
 
 export function SettingsPage() {
   useDocumentMeta('Account & Privacy Settings', 'Manage theme, privacy preferences, and blocked accounts.');
 
   const dispatch = useAppDispatch();
+  const navigate = useNavigate();
+  const [loggingOut, setLoggingOut] = useState(false);
   const users = useAppSelector((s) => s.auth.users);
   const currentUserId = useAppSelector((s) => s.auth.currentUserId);
   const currentUser = users.find((u) => u.id === currentUserId);
@@ -48,6 +57,20 @@ export function SettingsPage() {
       toast.error(
         error instanceof Error ? error.message : 'Unable to update account privacy.'
       );
+    }
+  };
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await nextAuthSignOut({redirect: false});
+      dispatch(clearAuthSession());
+      navigate('/login', {replace: true});
+    } catch (error) {
+      console.error('Unable to log out.', error);
+      toast.error('Unable to log out. Please try again.');
+    } finally {
+      setLoggingOut(false);
     }
   };
 
@@ -147,6 +170,26 @@ export function SettingsPage() {
             </div>
           )}
         </div>
+      </section>
+
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0B1426]">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Log out
+          </h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Sign out of your Azura Social account on this device.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          onClick={handleLogout}
+          disabled={loggingOut}
+          className="border-rose-200 text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950/40"
+        >
+          <LogOut className="h-4 w-4" />
+          {loggingOut ? 'Logging out...' : 'Log out'}
+        </Button>
       </section>
     </div>
   );

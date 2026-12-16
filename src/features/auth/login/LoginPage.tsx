@@ -61,7 +61,7 @@ export function LoginPage() {
         className="space-y-5"
       >
         <AuthField
-          label=""
+          label="Email"
           type="email"
           autoComplete="email"
           placeholder="Enter your email"
@@ -70,7 +70,7 @@ export function LoginPage() {
           {...loginForm.register('email')}
         />
         <PasswordField
-          label=""
+          label="Password"
           autoComplete="current-password"
           placeholder="Enter your password"
           aria-label="Password"
