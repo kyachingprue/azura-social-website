@@ -25,10 +25,16 @@ export function useFollowUser() {
     displayName: string
   ): Promise<boolean> => {
     try {
-      await dispatch(changeFollowStatus({userId, shouldFollow})).unwrap();
-      toast.success(
-        shouldFollow ? `Following ${displayName}` : `Unfollowed ${displayName}`
-      );
+      const result = await dispatch(changeFollowStatus({userId, shouldFollow})).unwrap();
+      if (result.status === 'PENDING') {
+        toast.success(`Follow request sent to ${displayName}`);
+      } else if (result.status === 'ACCEPTED') {
+        toast.success(`Following ${displayName}`);
+      } else if (result.status === 'UNFOLLOWED') {
+        toast.success(`Unfollowed ${displayName}`);
+      } else if (result.status === 'CANCELED') {
+        toast.success(`Canceled follow request to ${displayName}`);
+      }
       return true;
     } catch (error) {
       console.error('Unable to update follow status.', error);

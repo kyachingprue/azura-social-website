@@ -2,6 +2,7 @@ import {createServer} from 'node:http';
 import {readFile, rm} from 'node:fs/promises';
 import {parse} from 'node:url';
 import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
 import jwt from 'jsonwebtoken';
 import next from 'next';
 import {Server} from 'socket.io';
@@ -19,56 +20,83 @@ const devLockPath = join(process.cwd(), '.next', 'dev', 'lock');
 const messageSchema = z.object({
   conversationId: z.string().cuid(),
   body: z.string().trim().min(1).max(4000),
+  clientId: z.string().max(100).optional(),
 });
 
-interface DevLock {
-  pid?: number;
-  port?: number;
-  hostname?: string;
-  appUrl?: string;
-}
-
-function isProcessRunning(pid: number) {
+async function isPortResponding() {
   try {
-    process.kill(pid, 0);
+    await fetch(`http://localhost:${port}/login`, {
+      signal: AbortSignal.timeout(1_500),
+    });
     return true;
   } catch {
     return false;
   }
 }
 
-async function isAzuraServerReady() {
+function getWindowsListeningPids() {
+  if (process.platform !== 'win32') return [];
   try {
-    const response = await fetch(`http://localhost:${port}/login`, {
-      signal: AbortSignal.timeout(1_500),
+    const output = execFileSync('netstat.exe', ['-ano', '-p', 'tcp'], {
+      encoding: 'utf8',
+      windowsHide: true,
     });
-    return response.ok && response.headers.get('x-powered-by') === 'Next.js';
+    const pids = new Set<number>();
+    for (const line of output.split(/\r?\n/)) {
+      const columns = line.trim().split(/\s+/);
+      if (
+        columns[0] === 'TCP' &&
+        columns[3] === 'LISTENING' &&
+        columns[1]?.endsWith(`:${port}`)
+      ) {
+        const pid = Number(columns[4]);
+        if (Number.isInteger(pid) && pid > 0) pids.add(pid);
+      }
+    }
+    return [...pids];
   } catch {
-    return false;
+    return [];
+  }
+}
+
+function stopWindowsServer(pids: number[]) {
+  for (const pid of pids) {
+    try {
+      execFileSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+    } catch {
+      // The process may exit between netstat and taskkill.
+    }
+  }
+}
+
+async function waitUntilPortIsAvailable(timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!(await isPortResponding())) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
 
 async function prepareDevelopmentServer() {
   if (!dev) return;
-
-  let lock: DevLock | undefined;
+  let lockPid: number | undefined;
   try {
-    lock = JSON.parse(await readFile(devLockPath, 'utf8')) as DevLock;
+    const lock = JSON.parse(await readFile(devLockPath, 'utf8')) as {pid?: number};
+    if (Number.isInteger(lock.pid) && (lock.pid ?? 0) > 0) lockPid = lock.pid;
   } catch {
-    lock = undefined;
+    lockPid = undefined;
   }
 
-  if (lock?.pid && isProcessRunning(lock.pid)) {
-    if (await isAzuraServerReady()) {
-      console.log(`Azura Social is already running at ${appUrl}`);
-      process.exit(0);
-    }
-
-    console.log(`Stopping stale Next.js process ${lock.pid}...`);
-    process.kill(lock.pid, 'SIGTERM');
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  const listeningPids = getWindowsListeningPids();
+  const pidsToStop = [...new Set([...(lockPid ? [lockPid] : []), ...listeningPids])];
+  if (pidsToStop.length > 0) {
+    console.log(`Restarting Azura Social at ${appUrl}...`);
+    stopWindowsServer(pidsToStop);
+    await waitUntilPortIsAvailable();
   }
-
   await rm(devLockPath, {force: true});
 }
 
@@ -77,8 +105,29 @@ async function main() {
   await app.prepare();
 
   const server = createServer(async (request, response) => {
+    response.setHeader('x-azura-server', '1');
     try {
       const parsedUrl = parse(request.url ?? '/', true);
+      if (parsedUrl.pathname === '/__internal/realtime' && request.method === 'POST') {
+        const secret = process.env.INTERNAL_REALTIME_SECRET ?? process.env.SOCKET_TOKEN_SECRET;
+        if (!secret || request.headers['x-realtime-secret'] !== secret) {
+          response.statusCode = 401;
+          response.end('Unauthorized');
+          return;
+        }
+        let body = '';
+        for await (const chunk of request) body += chunk;
+        const payload = JSON.parse(body) as {userId?: string; event?: string; data?: unknown};
+        if (!payload.userId || !payload.event) {
+          response.statusCode = 400;
+          response.end('Invalid payload');
+          return;
+        }
+        io.to(`user:${payload.userId}`).emit(payload.event, payload.data);
+        response.statusCode = 202;
+        response.end('Accepted');
+        return;
+      }
       await handle(request, response, parsedUrl);
     } catch (error) {
       console.error('Next.js request failed.', error);
@@ -122,6 +171,7 @@ async function main() {
 
   io.on('connection', (socket) => {
     const userId = socket.data.userId as string;
+    void socket.join(`user:${userId}`);
     onlineUsers.set(userId, (onlineUsers.get(userId) ?? 0) + 1);
     socket.emit('presence:state', [...onlineUsers.keys()]);
     socket.broadcast.emit('presence:online', {userId});
@@ -168,17 +218,39 @@ async function main() {
       }
 
       try {
-        const participant = await prisma.conversationParticipant.findUnique({
-          where: {
-            conversationId_userId: {
-              conversationId: result.data.conversationId,
-              userId,
+        const conversation = await prisma.conversation.findUnique({
+          where: {id: result.data.conversationId},
+          select: {
+            participants: {
+              select: {userId: true},
             },
           },
-          select: {conversationId: true},
         });
-        if (!participant) {
+        if (
+          !conversation?.participants.some(
+            (participant) => participant.userId === userId
+          )
+        ) {
           socket.emit('message:error', {message: 'Conversation not found.'});
+          return;
+        }
+
+        const participantIds = conversation.participants
+          .map((participant) => participant.userId)
+          .filter((participantId) => participantId !== userId);
+        const acceptedFollowers = await prisma.follow.findMany({
+          where: {
+            followingId: userId,
+            followerId: {in: participantIds},
+            status: 'ACCEPTED',
+          },
+          select: {followerId: true},
+        });
+        if (acceptedFollowers.length !== participantIds.length) {
+          socket.emit('message:error', {
+            message: 'You can only message users who follow you.',
+            clientId: result.data.clientId,
+          });
           return;
         }
 
@@ -207,11 +279,15 @@ async function main() {
             data: {updatedAt: new Date()},
           }),
         ]);
-        io.to(result.data.conversationId).emit('message:new', message);
-        socket.emit('message:new', message);
+        const payload = {...message, clientId: result.data.clientId};
+        io.to(result.data.conversationId).emit('message:new', payload);
+        socket.emit('message:new', payload);
       } catch (error) {
         console.error('Unable to save realtime message.', error);
-        socket.emit('message:error', {message: 'Unable to send this message.'});
+        socket.emit('message:error', {
+          message: 'Unable to send this message.',
+          clientId: result.data.clientId,
+        });
       }
     });
 

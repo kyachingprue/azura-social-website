@@ -22,8 +22,10 @@ export async function getAccessiblePost(postId: string, userId: string) {
         followingId: post.authorId,
       },
     },
-    select: {followerId: true},
+    select: {status: true},
   });
 
-  return follow ? {id: post.id, authorId: post.authorId} : null;
+  return follow?.status === 'ACCEPTED'
+    ? {id: post.id, authorId: post.authorId}
+    : null;
 }

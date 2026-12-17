@@ -32,9 +32,11 @@ export async function GET() {
       actor: {
         select: {id: true, name: true, username: true, image: true},
       },
+      relatedFollow: {
+        select: {id: true, status: true},
+      },
     },
   });
-
   return NextResponse.json({
     notifications: notifications.map((notification) => ({
       ...notification,

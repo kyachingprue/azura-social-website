@@ -51,11 +51,13 @@ interface DatabasePost {
   status: 'PUBLISHED' | 'SCHEDULED' | 'DRAFT' | 'REMOVED';
   scheduledFor: string | null;
   createdAt: string;
+  canComment?: boolean;
   author: {
     id: string;
     name: string | null;
     username: string | null;
     image: string | null;
+    coverImage: string | null;
     isVerified: boolean;
     isPrivate: boolean;
   };
@@ -130,6 +132,7 @@ function toPostItem(post: DatabasePost): PostItem {
     createdAt: post.createdAt,
     status: post.status.toLowerCase() as PostItem['status'],
     scheduledFor: post.scheduledFor ?? undefined,
+    canComment: post.canComment ?? false,
   };
 }
 
@@ -141,6 +144,7 @@ function toAuthorProfile(user: DatabasePost['author']): UserProfile {
     email: '',
     role: UserRole.NORMAL_USER,
     avatarUrl: user.image ?? undefined,
+    coverUrl: user.coverImage ?? undefined,
     bio: '',
     isVerified: user.isVerified,
     isPrivate: user.isPrivate,

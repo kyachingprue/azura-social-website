@@ -14,6 +14,8 @@ import type {NotificationItem} from '@/src/types';
 import {formatRelativeTime} from '@/src/utils/format';
 
 interface NotificationWithActor extends NotificationItem {
+  relatedFollowId?: string | null;
+  relatedFollow?: {id: string; status: 'PENDING' | 'ACCEPTED' | 'REJECTED'} | null;
   actor?: {
     id: string;
     name: string | null;
@@ -56,6 +58,39 @@ export function NotificationsPage() {
 
   const visible = items.filter((n) => (filter === 'unread' ? !n.isRead : true));
   const unreadCount = items.filter((item) => !item.isRead).length;
+  const handleFollowRequest = async (
+    item: NotificationWithActor,
+    action: 'accept' | 'reject'
+  ) => {
+    if (!item.relatedFollowId) return;
+    try {
+      const response = await fetch(`/api/follow-requests/${encodeURIComponent(item.relatedFollowId)}`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({action}),
+      });
+      if (!response.ok) throw new Error('Unable to process follow request.');
+      setItems((current) =>
+        current.map((notification) =>
+          notification.id === item.id
+            ? {
+                ...notification,
+                isRead: true,
+                relatedFollow: {
+                  id: item.relatedFollowId!,
+                  status: action === 'accept' ? 'ACCEPTED' : 'REJECTED',
+                },
+              }
+            : notification
+        )
+      );
+      announceInboxChange();
+      toast.success(action === 'accept' ? 'Follow request accepted' : 'Follow request rejected');
+    } catch (error) {
+      console.error('Unable to process follow request.', error);
+      toast.error('Unable to process follow request.');
+    }
+  };
 
   const getIcon = (type: string) => {
     switch (type) {
@@ -150,9 +185,8 @@ export function NotificationsPage() {
           {visible.map((item) => {
             const actor = item.actor;
             return (
-              <button
+              <div
                 key={item.id}
-                type="button"
                 onClick={async () => {
                   if (!item.isRead) {
                     try {
@@ -208,7 +242,33 @@ export function NotificationsPage() {
                   </p>
                 </div>
                 <div className="mt-1 shrink-0">{getIcon(item.type)}</div>
-              </button>
+                {item.relatedFollowId &&
+                  item.relatedFollow?.status === 'PENDING' &&
+                  item.type === 'follow_request' && (
+                  <div
+                    className="flex shrink-0 items-center gap-2"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <Button
+                      size="sm"
+                      onClick={async () => {
+                        await handleFollowRequest(item, 'accept');
+                      }}
+                    >
+                      Accept
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        await handleFollowRequest(item, 'reject');
+                      }}
+                    >
+                      Reject
+                    </Button>
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>

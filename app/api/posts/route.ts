@@ -13,27 +13,50 @@ export async function GET() {
 
   const posts = await getCachedPosts();
   const authorIds = [...new Set(posts.map((post) => post.author.id))];
-  const visibleAuthors = await prisma.user.findMany({
+  const [visibleAuthors, acceptedFollows] = await Promise.all([
+    prisma.user.findMany({
     where: {
       id: {in: authorIds},
       OR: [
         {isPrivate: false},
         {id: session.user.id},
-        {followers: {some: {followerId: session.user.id}}},
+        {
+          followers: {
+            some: {followerId: session.user.id, status: 'ACCEPTED'},
+          },
+        },
       ],
     },
     select: {
       id: true,
       isPrivate: true,
     },
-  });
+    }),
+    prisma.follow.findMany({
+      where: {
+        followerId: session.user.id,
+        followingId: {in: authorIds},
+        status: 'ACCEPTED',
+      },
+      select: {followingId: true},
+    }),
+  ]);
   const visibleAuthorsById = new Map(
     visibleAuthors.map((author) => [author.id, author])
+  );
+  const acceptedFollowIds = new Set(
+    acceptedFollows.map((follow) => follow.followingId)
   );
   const visiblePosts = posts.flatMap((post) => {
     const author = visibleAuthorsById.get(post.author.id);
     if (!author) return [];
-    return [{...post, author: {...post.author, isPrivate: author.isPrivate}}];
+    return [{
+      ...post,
+      author: {...post.author, isPrivate: author.isPrivate},
+      canComment:
+        post.author.id === session.user.id ||
+        acceptedFollowIds.has(post.author.id),
+    }];
   });
   const likedPosts = await prisma.postLike.findMany({
     where: {

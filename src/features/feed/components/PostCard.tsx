@@ -24,14 +24,19 @@ import {useFollowUser} from '@/src/hooks/useFollowUser';
 import {cn} from '@/src/lib/cn';
 import {
   useAddCommentMutation,
+  useToggleCommentLikeMutation,
   useToggleLikeMutation,
   useToggleSaveMutation,
 } from '@/src/mutations';
 import {blockUser} from '@/src/store/slices/authSlice';
-import {deletePost, incrementSharePost} from '@/src/store/slices/feedSlice';
+import {
+  deletePost,
+  incrementSharePost,
+  setCommentsForPost,
+} from '@/src/store/slices/feedSlice';
 import {selectCommentsByPost} from '@/src/store/selectors';
 import {openReportModal} from '@/src/store/slices/uiSlice';
-import {PostItem} from '@/src/types';
+import {CommentItem, PostItem} from '@/src/types';
 import {formatCompactNumber, formatRelativeTime} from '@/src/utils/format';
 import {isGoogleDriveVideoUrl} from '@/src/lib/media';
 
@@ -50,6 +55,7 @@ export function PostCard({post}: {post: PostItem}) {
   const toggleLike = useToggleLikeMutation();
   const toggleSave = useToggleSaveMutation();
   const addComment = useAddCommentMutation();
+  const toggleCommentLike = useToggleCommentLikeMutation();
 
   const [showComments, setShowComments] = useState(false);
   const [commentText, setCommentText] = useState('');
@@ -71,6 +77,26 @@ export function PostCard({post}: {post: PostItem}) {
     });
   }, [location.search, post.id]);
 
+  useEffect(() => {
+    if (!showComments) return;
+    let cancelled = false;
+    void fetch(`/api/posts/${post.id}/comments`, {cache: 'no-store'})
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Unable to load comments.');
+        const data = (await response.json()) as {comments: CommentItem[]};
+        if (!cancelled) {
+          dispatch(setCommentsForPost({postId: post.id, comments: data.comments}));
+        }
+      })
+      .catch((error) => {
+        console.error('Unable to load comments.', error);
+        if (!cancelled) toast.error('Unable to load comments.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dispatch, post.id, showComments]);
+
   const author = users.find((u) => u.id === post.authorId);
   if (!author) return null;
 
@@ -79,6 +105,7 @@ export function PostCard({post}: {post: PostItem}) {
   const isFollowing = followingIds.includes(author.id);
   const followsYou = (followingGraph[author.id] ?? []).includes(currentUserId);
   const isOwnPost = author.id === currentUserId;
+  const canComment = post.canComment ?? (isOwnPost || isFollowing);
   const hasVideoMedia = post.media.some((item) => item.type === 'video');
   const viewableMedia = post.media.flatMap((item) =>
     item.type === 'image' && item.url
@@ -86,7 +113,6 @@ export function PostCard({post}: {post: PostItem}) {
       : []
   );
   const viewableImages = viewableMedia.map(({url, alt}) => ({url, alt}));
-  if (author.isPrivate && !isOwnPost && !isFollowing) return null;
 
   const handleDoubleTapLike = () => {
     if (!isLiked && !toggleLike.isPending) {
@@ -98,7 +124,7 @@ export function PostCard({post}: {post: PostItem}) {
 
   const handleCommentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!commentText.trim()) return;
+    if (!canComment || !commentText.trim()) return;
     addComment.mutate({
       postId: post.id,
       body: commentText.trim(),
@@ -110,7 +136,7 @@ export function PostCard({post}: {post: PostItem}) {
 
   const handleReplySubmit = (e: React.FormEvent, parentId: string) => {
     e.preventDefault();
-    if (!replyText.trim()) return;
+    if (!canComment || !replyText.trim()) return;
     addComment.mutate({
       postId: post.id,
       body: replyText.trim(),
@@ -121,6 +147,101 @@ export function PostCard({post}: {post: PostItem}) {
         setReplyingToId(null);
       },
     });
+  };
+
+  const renderReply = (reply: CommentItem, depth: number): React.ReactNode => {
+    const replyAuthor = users.find((user) => user.id === reply.authorId);
+    const authorName =
+      reply.author?.displayName ?? replyAuthor?.displayName ?? 'Azura member';
+    const authorUsername =
+      reply.author?.username ?? replyAuthor?.username ?? 'user';
+    const profileId =
+      reply.author?.id ?? replyAuthor?.id ?? reply.authorId;
+
+    return (
+      <div key={reply.id} className={cn('space-y-2', depth > 0 && 'ml-8')}>
+        <div className="flex items-start gap-2 text-xs">
+          <Link to={`/profile/${profileId}`} className="shrink-0">
+            <Avatar
+              name={authorName}
+              src={reply.author?.avatarUrl ?? replyAuthor?.avatarUrl}
+              size="xs"
+            />
+          </Link>
+          <div className="min-w-0 flex-1">
+            <Link
+              to={`/profile/${profileId}`}
+              className="font-semibold text-slate-900 hover:text-blue-600 dark:text-slate-100 dark:hover:text-cyan-300"
+            >
+              {authorName}
+            </Link>
+            <span className="ml-1.5 text-slate-400">@{authorUsername}</span>
+            <div className="mt-1 rounded-2xl rounded-tl-md bg-slate-50 px-3 py-2 text-sm leading-5 text-slate-800 dark:bg-[#132038] dark:text-slate-200">
+              {reply.body}
+            </div>
+            <div className="mt-1 flex items-center gap-3 text-[10px] text-slate-400">
+              <span>{formatRelativeTime(reply.createdAt)}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  toggleCommentLike.mutate({
+                    postId: post.id,
+                    commentId: reply.id,
+                    liked: Boolean(reply.isLiked),
+                  })
+                }
+                disabled={!canComment || toggleCommentLike.isPending}
+                className={cn(
+                  'font-medium cursor-pointer disabled:cursor-not-allowed disabled:opacity-40',
+                  reply.isLiked
+                    ? 'text-blue-600 dark:text-cyan-300'
+                    : 'text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-cyan-300'
+                )}
+              >
+                Like{reply.likesCount > 0 ? ` · ${reply.likesCount}` : ''}
+              </button>
+              {canComment && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setReplyingToId((id) => (id === reply.id ? null : reply.id))
+                  }
+                  className="font-medium text-slate-500 hover:text-blue-600 dark:hover:text-cyan-400 cursor-pointer"
+                >
+                  Reply
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {canComment && replyingToId === reply.id && (
+          <form
+            onSubmit={(event) => handleReplySubmit(event, reply.id)}
+            className="ml-8 flex items-center gap-2"
+          >
+            <input
+              type="text"
+              value={replyText}
+              onChange={(event) => setReplyText(event.target.value)}
+              placeholder={`Reply to ${authorUsername}...`}
+              className="h-8 flex-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-[#060D1B] dark:text-slate-100"
+            />
+            <button
+              type="submit"
+              disabled={addComment.isPending}
+              className="h-8 rounded-md bg-blue-600 px-3 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
+            >
+              Send
+            </button>
+          </form>
+        )}
+
+        {reply.replies.map((nestedReply) =>
+          renderReply(nestedReply, depth + 1)
+        )}
+      </div>
+    );
   };
 
   const captionContent = (
@@ -561,11 +682,14 @@ export function PostCard({post}: {post: PostItem}) {
             return (
               <div key={cmt.id} className="space-y-2">
                 <div className="flex items-start gap-2.5 text-xs">
-                  {cmtAuthor ? (
-                    <Link to={`/profile/${cmtAuthor.id}`} className="shrink-0">
+                  {cmt.author || cmtAuthor ? (
+                    <Link
+                      to={`/profile/${cmt.author?.id ?? cmtAuthor?.id ?? cmt.authorId}`}
+                      className="shrink-0"
+                    >
                       <Avatar
-                        name={cmtAuthor.displayName}
-                        src={cmtAuthor.avatarUrl}
+                        name={cmt.author?.displayName ?? cmtAuthor?.displayName ?? 'Azura member'}
+                        src={cmt.author?.avatarUrl ?? cmtAuthor?.avatarUrl}
                         size="xs"
                       />
                     </Link>
@@ -573,70 +697,59 @@ export function PostCard({post}: {post: PostItem}) {
                     <Avatar name="User" size="xs" />
                   )}
                   <div className="flex-1">
-                    <p className="text-slate-800 dark:text-slate-200">
-                      {cmtAuthor ? (
-                        <Link
-                          to={`/profile/${cmtAuthor.id}`}
-                          className="font-semibold mr-1.5 hover:text-blue-600 hover:underline dark:hover:text-cyan-400"
-                        >
-                          {cmtAuthor.username}
-                        </Link>
-                      ) : (
-                        <span className="font-semibold mr-1.5">user</span>
-                      )}
+                    <div className="flex flex-wrap items-center gap-x-1.5">
+                      <Link
+                        to={`/profile/${cmt.author?.id ?? cmtAuthor?.id ?? cmt.authorId}`}
+                        className="font-semibold text-slate-900 hover:text-blue-600 dark:text-slate-100 dark:hover:text-cyan-300"
+                      >
+                        {cmt.author?.displayName ?? cmtAuthor?.displayName ?? 'Azura member'}
+                      </Link>
+                      <span className="text-slate-400">
+                        @{cmt.author?.username ?? cmtAuthor?.username ?? 'user'}
+                      </span>
+                    </div>
+                    <div className="mt-1 rounded-2xl rounded-tl-md bg-slate-50 px-3 py-2 text-sm leading-5 text-slate-800 dark:bg-[#132038] dark:text-slate-200">
                       {cmt.body}
-                    </p>
-                    <div className="mt-1 flex items-center gap-3 text-[11px] text-slate-400">
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-3 text-[11px] text-slate-400">
                       <span>{formatRelativeTime(cmt.createdAt)}</span>
                       <button
                         type="button"
                         onClick={() =>
-                          setReplyingToId((id) => (id === cmt.id ? null : cmt.id))
+                          toggleCommentLike.mutate({
+                            postId: post.id,
+                            commentId: cmt.id,
+                            liked: Boolean(cmt.isLiked),
+                          })
                         }
-                        className="font-medium text-slate-500 hover:text-blue-600 dark:hover:text-cyan-400 cursor-pointer"
+                        disabled={!canComment || toggleCommentLike.isPending}
+                        className={cn(
+                          'font-medium cursor-pointer disabled:cursor-not-allowed disabled:opacity-40',
+                          cmt.isLiked
+                            ? 'text-blue-600 dark:text-cyan-300'
+                            : 'text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-cyan-300'
+                        )}
                       >
-                        Reply
+                        Like{cmt.likesCount > 0 ? ` · ${cmt.likesCount}` : ''}
                       </button>
+                      {canComment && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReplyingToId((id) => (id === cmt.id ? null : cmt.id))
+                          }
+                          className="font-medium text-slate-500 hover:text-blue-600 dark:hover:text-cyan-400 cursor-pointer"
+                        >
+                          Reply
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {cmt.replies.map((rep) => {
-                  const repAuthor = users.find((u) => u.id === rep.authorId);
-                  return (
-                    <div
-                      key={rep.id}
-                      className="ml-8 flex items-start gap-2 text-xs"
-                    >
-                      {repAuthor ? (
-                        <Link to={`/profile/${repAuthor.id}`} className="shrink-0">
-                          <Avatar
-                            name={repAuthor.displayName}
-                            src={repAuthor.avatarUrl}
-                            size="xs"
-                          />
-                        </Link>
-                      ) : (
-                        <Avatar name="User" size="xs" />
-                      )}
-                      <p className="text-slate-700 dark:text-slate-300">
-                        {repAuthor ? (
-                          <Link
-                            to={`/profile/${repAuthor.id}`}
-                            className="font-semibold mr-1.5 hover:text-blue-600 hover:underline dark:hover:text-cyan-400"
-                          >
-                            {repAuthor.username}
-                          </Link>
-                        ) : (
-                          <span className="font-semibold mr-1.5">user</span>
-                        )}
-                        {rep.body}
-                      </p>
-                    </div>
-                  );
-                })}
+                {cmt.replies.map((reply) => renderReply(reply, 1))}
 
-                {replyingToId === cmt.id && (
+                {canComment && replyingToId === cmt.id && (
                   <form
                     onSubmit={(e) => handleReplySubmit(e, cmt.id)}
                     className="ml-8 flex items-center gap-2"
@@ -672,12 +785,15 @@ export function PostCard({post}: {post: PostItem}) {
           type="text"
           value={commentText}
           onChange={(e) => setCommentText(e.target.value)}
-          placeholder="Add a comment..."
+          placeholder={
+            canComment ? 'Add a comment...' : 'Follow this account to comment'
+          }
+          disabled={!canComment}
           className="h-8 flex-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
         />
         <button
           type="submit"
-          disabled={!commentText.trim() || addComment.isPending}
+          disabled={!canComment || !commentText.trim() || addComment.isPending}
           className="text-xs font-semibold text-blue-600 hover:text-blue-700 disabled:opacity-40 dark:text-cyan-400 dark:hover:text-cyan-300 cursor-pointer"
         >
           Post

@@ -1,4 +1,5 @@
 import {NextResponse} from 'next/server';
+import {revalidateTag} from 'next/cache';
 import {z} from 'zod';
 import {auth} from '@/src/lib/auth';
 import {prisma} from '@/src/lib/prisma';
@@ -45,12 +46,13 @@ export async function GET() {
       isPrivate: true,
       createdAt: true,
       following: {
+        where: {status: 'ACCEPTED'},
         select: {followingId: true},
       },
       _count: {
         select: {
-          followers: true,
-          following: true,
+          followers: {where: {status: 'ACCEPTED'}},
+          following: {where: {status: 'ACCEPTED'}},
           posts: true,
         },
       },
@@ -107,6 +109,7 @@ export async function PATCH(request: Request) {
       },
     });
 
+    revalidateTag('posts', {expire: 0});
     return NextResponse.json({user});
   } catch (error) {
     if (

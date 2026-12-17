@@ -11,6 +11,18 @@ interface FeedState {
   activeCategory: FeedCategory;
 }
 
+function findComment(
+  comments: CommentItem[],
+  commentId: string
+): CommentItem | undefined {
+  for (const comment of comments) {
+    if (comment.id === commentId) return comment;
+    const reply = findComment(comment.replies, commentId);
+    if (reply) return reply;
+  }
+  return undefined;
+}
+
 const initialState: FeedState = {
   posts: [],
   commentsByPost: {},
@@ -96,7 +108,7 @@ export const feedSlice = createSlice({
         state.commentsByPost[postId] = [];
       }
       if (parentId) {
-        const parent = state.commentsByPost[postId].find((c) => c.id === parentId);
+        const parent = findComment(state.commentsByPost[postId], parentId);
         if (parent) {
           parent.replies.push(newComment);
         } else {
@@ -109,6 +121,29 @@ export const feedSlice = createSlice({
       if (post) {
         post.commentsCount += 1;
       }
+    },
+    setCommentsForPost(
+      state,
+      action: PayloadAction<{postId: string; comments: CommentItem[]}>
+    ) {
+      state.commentsByPost[action.payload.postId] = action.payload.comments;
+    },
+    setCommentLikeState(
+      state,
+      action: PayloadAction<{
+        postId: string;
+        commentId: string;
+        liked: boolean;
+        likesCount?: number;
+      }>
+    ) {
+      const comments = state.commentsByPost[action.payload.postId] ?? [];
+      const comment = findComment(comments, action.payload.commentId);
+      if (!comment) return;
+      comment.isLiked = action.payload.liked;
+      comment.likesCount =
+        action.payload.likesCount ??
+        Math.max(0, comment.likesCount + (action.payload.liked ? 1 : -1));
     },
     toggleJoinCommunity(state, action: PayloadAction<string>) {
       const id = action.payload;
@@ -139,6 +174,8 @@ export const {
   removePostByModeration,
   restorePostByModeration,
   addComment,
+  setCommentsForPost,
+  setCommentLikeState,
   toggleJoinCommunity,
   dismissSuggestedUser,
 } = feedSlice.actions;

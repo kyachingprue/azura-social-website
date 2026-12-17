@@ -18,6 +18,7 @@ import {toast} from 'sonner';
 import {Avatar} from '@/src/components/ui/Avatar';
 import {Button} from '@/src/components/ui/Button';
 import {Modal} from '@/src/components/ui/Modal';
+import {useAutoRevealScroll} from '@/src/hooks/useAutoRevealScroll';
 import {useDocumentMeta} from '@/src/hooks/useDocumentMeta';
 import {announceInboxChange} from '@/src/hooks/useInboxSummary';
 import {connectRealtime, getRealtimeSocket} from '@/src/lib/realtime';
@@ -40,6 +41,7 @@ interface ChatMessage {
   body: string;
   createdAt: string;
   sender: Person;
+  clientId?: string;
 }
 
 interface Conversation {
@@ -61,6 +63,7 @@ interface IncomingMessage {
   body: string;
   createdAt: string;
   sender: Person;
+  clientId?: string;
 }
 
 interface MessagesResponse {
@@ -84,7 +87,10 @@ function isIncomingMessage(payload: unknown): payload is IncomingMessage {
     return false;
   }
   const sender = message.sender as Record<string, unknown>;
-  return typeof sender.id === 'string';
+  if (typeof sender.id !== 'string') return false;
+  return (
+    message.clientId === undefined || typeof message.clientId === 'string'
+  );
 }
 
 function getPersonName(person?: Person) {
@@ -113,6 +119,8 @@ export function MessagesPage() {
   const [isSending, setIsSending] = useState(false);
   const [isCreatingConversation, setIsCreatingConversation] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
+  const messageScrollRef = useRef<HTMLDivElement>(null);
+  const {isScrolling, onScroll} = useAutoRevealScroll();
   const socketRef = useRef<ReturnType<typeof getRealtimeSocket>>(undefined);
   const conversationsRef = useRef(conversations);
   const failedDraftRef = useRef('');
@@ -228,15 +236,27 @@ export function MessagesPage() {
           current
             .map((conversation) => {
               if (conversation.id !== incoming.conversationId) return conversation;
+              const pendingIndex = incoming.clientId
+                ? conversation.messages.findIndex(
+                    (message) => message.clientId === incoming.clientId
+                  )
+                : -1;
               if (
+                pendingIndex === -1 &&
                 conversation.messages.some((message) => message.id === incoming.id)
               ) {
                 return conversation;
               }
+              const messages =
+                pendingIndex >= 0
+                  ? conversation.messages.map((message, index) =>
+                      index === pendingIndex ? incoming : message
+                    )
+                  : [...conversation.messages, incoming];
               const isActive = conversation.id === activeConversationId;
               return {
                 ...conversation,
-                messages: [...conversation.messages, incoming],
+                messages,
                 lastMessagePreview: incoming.body,
                 lastMessageAt: incoming.createdAt,
                 unreadCount:
@@ -265,10 +285,20 @@ export function MessagesPage() {
           });
         }
       };
-      const onMessageError = (payload: {message?: string}) => {
+      const onMessageError = (payload: {message?: string; clientId?: string}) => {
         setIsSending(false);
         setDraft((current) => current || failedDraftRef.current);
         failedDraftRef.current = '';
+        if (payload.clientId) {
+          setConversations((current) =>
+            current.map((conversation) => ({
+              ...conversation,
+              messages: conversation.messages.filter(
+                (message) => message.clientId !== payload.clientId
+              ),
+            }))
+          );
+        }
         toast.error(payload.message || 'Unable to send this message.');
       };
 
@@ -319,6 +349,14 @@ export function MessagesPage() {
   const activeConversation = conversations.find(
     (conversation) => conversation.id === activeConversationId
   );
+  useEffect(() => {
+    const container = messageScrollRef.current;
+    if (!container) return;
+    container.scrollTo({
+      top: container.scrollHeight,
+      behavior: 'smooth',
+    });
+  }, [activeConversationId, activeConversation?.messages.length]);
   const otherParticipants =
     activeConversation?.participants.filter(
       (participant) => participant.id !== currentUserId
@@ -381,10 +419,45 @@ export function MessagesPage() {
       return;
     }
     failedDraftRef.current = body;
+    const clientId = globalThis.crypto.randomUUID();
     setIsSending(true);
+    const sender = activeConversation.participants.find(
+      (participant) => participant.id === currentUserId
+    );
+    const optimisticMessage: ChatMessage = {
+      id: `pending-${clientId}`,
+      conversationId: activeConversation.id,
+      senderId: currentUserId,
+      body,
+      createdAt: new Date().toISOString(),
+      sender:
+        sender ??
+        ({
+          id: currentUserId,
+          name: null,
+          username: null,
+          image: null,
+          isVerified: false,
+          role: 'NORMAL_USER',
+        } satisfies Person),
+      clientId,
+    };
+    setConversations((current) =>
+      current.map((conversation) =>
+        conversation.id === activeConversation.id
+          ? {
+              ...conversation,
+              messages: [...conversation.messages, optimisticMessage],
+              lastMessagePreview: body,
+              lastMessageAt: optimisticMessage.createdAt,
+            }
+          : conversation
+      )
+    );
     socketRef.current.emit('message:create', {
       conversationId: activeConversation.id,
       body,
+      clientId,
     });
     setDraft('');
   };
@@ -673,7 +746,14 @@ export function MessagesPage() {
                     Messages are private to this conversation
                   </span>
                 </div>
-                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-1 pb-3">
+                <div
+                  ref={messageScrollRef}
+                  onScroll={onScroll}
+                  className={cn(
+                    'scroll-y-reveal min-h-0 flex-1 space-y-4 overflow-y-auto px-1 pb-3',
+                    isScrolling && 'is-scrolling'
+                  )}
+                >
                   {activeConversation.messages.map((message, index) => {
                     const isSelf = message.senderId === currentUserId;
                     const showSender =

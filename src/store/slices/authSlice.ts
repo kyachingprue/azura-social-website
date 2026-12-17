@@ -102,6 +102,18 @@ export const authSlice = createSlice({
         if (currentUser) currentUser.followingCount += 1;
       }
     },
+    setFollowAccepted(state, action: PayloadAction<string>) {
+      const targetId = action.payload;
+      if (targetId === state.currentUserId) return;
+      const currentFollowing = state.followingGraph[state.currentUserId] ?? [];
+      if (currentFollowing.includes(targetId)) return;
+      state.followingGraph[state.currentUserId] = [...currentFollowing, targetId];
+      state.followingIds = [...currentFollowing, targetId];
+      const targetUser = state.users.find((user) => user.id === targetId);
+      const currentUser = state.users.find((user) => user.id === state.currentUserId);
+      if (targetUser) targetUser.followersCount += 1;
+      if (currentUser) currentUser.followingCount += 1;
+    },
     blockUser(state, action: PayloadAction<string>) {
       const targetId = action.payload;
       if (!state.blockedUserIds.includes(targetId)) {
@@ -201,14 +213,22 @@ export const changeFollowStatus = createAsyncThunk(
     {dispatch}
   ) => {
     const response = await fetch(
-      `/api/users/${encodeURIComponent(userId)}/follow`,
+      `/api/follows/${encodeURIComponent(userId)}`,
       {method: shouldFollow ? 'POST' : 'DELETE'}
     );
-    const payload = (await response.json()) as {error?: string};
+    const payload = (await response.json()) as {
+      error?: string;
+      following?: boolean;
+      status?: 'PENDING' | 'ACCEPTED' | 'CANCELED' | 'UNFOLLOWED';
+    };
     if (!response.ok) {
       throw new Error(payload.error ?? 'Unable to update follow status.');
     }
-    dispatch(toggleFollowUser(userId));
+    if (payload.status === 'ACCEPTED') dispatch(toggleFollowUser(userId));
+    if (payload.status === 'UNFOLLOWED') {
+      dispatch(toggleFollowUser(userId));
+    }
+    return payload;
   }
 );
 
@@ -222,6 +242,7 @@ export const {
   signInDemo,
   signOut,
   toggleFollowUser,
+  setFollowAccepted,
   blockUser,
   unblockUser,
   updateCurrentProfile,

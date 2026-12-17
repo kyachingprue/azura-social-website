@@ -17,6 +17,7 @@ export async function getCachedPosts() {
           name: true,
           username: true,
           image: true,
+          coverImage: true,
           isVerified: true,
         },
       },

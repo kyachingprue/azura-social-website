@@ -494,7 +494,7 @@ export function SocialLayout({children}: {children: ReactNode}) {
             <Link
               to="/messages"
               aria-label="Messages"
-              className="relative grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#0D172B] dark:text-slate-300"
+              className="relative grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-blue-600 dark:border-slate-800 dark:bg-[#0D172B] dark:text-slate-300 dark:hover:bg-[#172847] dark:hover:text-cyan-300"
             >
               <MessageCircle className="h-4.5 w-4.5" />
               {unreadMessages > 0 && (

@@ -13,6 +13,7 @@ import {
   addComment,
   createPost,
   setPostLikeState,
+  setCommentLikeState,
   toggleSavePost,
 } from '@/src/store/slices/feedSlice';
 import {
@@ -44,6 +45,7 @@ interface CreatedPost {
     comments: number;
     likes: number;
   };
+  canComment?: boolean;
 }
 
 function toPostItem(post: CreatedPost): PostItem {
@@ -68,6 +70,7 @@ function toPostItem(post: CreatedPost): PostItem {
     createdAt: post.createdAt,
     status: post.status.toLowerCase() as PostItem['status'],
     scheduledFor: post.scheduledFor ?? undefined,
+    canComment: post.canComment ?? true,
   };
 }
 
@@ -196,6 +199,7 @@ export function useAddCommentMutation() {
         ...result.comment,
         parentId: result.comment.parentId ?? undefined,
         likesCount: 0,
+        isLiked: false,
         replies: [],
       };
       dispatch(addComment(comment));
@@ -206,6 +210,57 @@ export function useAddCommentMutation() {
     },
     onError: (error) => {
       toast.error(error instanceof Error ? error.message : 'Unable to add comment.');
+    },
+  });
+}
+
+export function useToggleCommentLikeMutation() {
+  const dispatch = useAppDispatch();
+  return useMutation({
+    mutationFn: async (payload: {
+      postId: string;
+      commentId: string;
+      liked: boolean;
+    }) => {
+      const nextLiked = !payload.liked;
+      dispatch(setCommentLikeState({
+        postId: payload.postId,
+        commentId: payload.commentId,
+        liked: nextLiked,
+      }));
+      try {
+        const response = await fetch(
+          `/api/posts/${payload.postId}/comments/${payload.commentId}/like`,
+          {method: nextLiked ? 'POST' : 'DELETE'}
+        );
+        const result = await readJsonResponse<{
+          liked?: boolean;
+          likesCount?: number;
+          error?: string;
+        }>(response, 'Comment like update');
+        if (!response.ok || result.liked !== nextLiked) {
+          throw new Error(result.error ?? 'Unable to update comment like.');
+        }
+        dispatch(setCommentLikeState({
+          postId: payload.postId,
+          commentId: payload.commentId,
+          liked: nextLiked,
+          likesCount: result.likesCount,
+        }));
+        return payload;
+      } catch (error) {
+        dispatch(setCommentLikeState({
+          postId: payload.postId,
+          commentId: payload.commentId,
+          liked: payload.liked,
+        }));
+        throw error;
+      }
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof Error ? error.message : 'Unable to update comment like.'
+      );
     },
   });
 }

@@ -29,7 +29,7 @@ import {
   UserPlus,
   Play,
 } from 'lucide-react';
-import {type ChangeEvent, useCallback, useMemo, useRef, useState} from 'react';
+import {type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useDropzone} from 'react-dropzone';
 import {useForm, useWatch} from 'react-hook-form';
 import {useSession} from 'next-auth/react';
@@ -49,15 +49,59 @@ import {cn} from '@/src/lib/cn';
 import {isGoogleDriveVideoUrl, uploadImage} from '@/src/lib/media';
 import {type EditProfileFormValues, editProfileSchema} from '@/src/schemas';
 import {
+  addUsers,
   blockUser,
   unblockUser,
   updateCurrentProfile,
 } from '@/src/store/slices/authSlice';
-import {pushNotification} from '@/src/store/slices/notificationsSlice';
-import {UserRole} from '@/src/types';
+import {
+  type AccountStatus,
+  type UserProfile,
+  UserRole,
+} from '@/src/types';
 import {formatCompactNumber} from '@/src/utils/format';
 
 type ProfileTab = 'posts' | 'photos' | 'reels' | 'tagged' | 'saved';
+
+interface ConnectionPerson {
+  id: string;
+  displayName: string;
+  username: string;
+  avatarUrl?: string;
+  role: UserRole;
+  isVerified: boolean;
+}
+
+interface ConnectionResponsePerson {
+  id: string;
+  name: string | null;
+  username: string | null;
+  image: string | null;
+  role: string;
+  isVerified: boolean;
+}
+
+interface ProfileResponseUser {
+  id: string;
+  name: string | null;
+  username: string | null;
+  email: string | null;
+  image: string | null;
+  coverImage: string | null;
+  role: string;
+  status: string;
+  bio: string | null;
+  location: string | null;
+  website: string | null;
+  isVerified: boolean;
+  isPrivate: boolean;
+  createdAt: string;
+  _count: {
+    followers: number;
+    following: number;
+    posts: number;
+  };
+}
 
 const GENDER_OPTIONS = [
   'Prefer not to say',
@@ -66,6 +110,57 @@ const GENDER_OPTIONS = [
   'Non-binary',
   'Other',
 ];
+
+function toConnectionPerson(person: ConnectionResponsePerson): ConnectionPerson {
+  const roleMap: Record<string, UserRole> = {
+    NORMAL_USER: UserRole.NORMAL_USER,
+    BUSINESS_ACCOUNT: UserRole.BUSINESS_ACCOUNT,
+    MODERATOR: UserRole.MODERATOR,
+    ADMIN: UserRole.ADMIN,
+  };
+  return {
+    id: person.id,
+    displayName: person.name?.trim() || person.username || 'Azura member',
+    username: person.username || 'user',
+    avatarUrl: person.image ?? undefined,
+    role: roleMap[person.role] ?? UserRole.NORMAL_USER,
+    isVerified: person.isVerified,
+  };
+}
+
+function toProfileUser(user: ProfileResponseUser): UserProfile {
+  const roleMap: Record<string, UserRole> = {
+    NORMAL_USER: UserRole.NORMAL_USER,
+    BUSINESS_ACCOUNT: UserRole.BUSINESS_ACCOUNT,
+    MODERATOR: UserRole.MODERATOR,
+    ADMIN: UserRole.ADMIN,
+  };
+  const statusMap: Record<string, AccountStatus> = {
+    ACTIVE: 'active',
+    PENDING: 'pending',
+    SUSPENDED: 'suspended',
+    BANNED: 'banned',
+  };
+  return {
+    id: user.id,
+    username: user.username || 'user',
+    displayName: user.name?.trim() || user.username || 'Azura member',
+    email: user.email || '',
+    role: roleMap[user.role] ?? UserRole.NORMAL_USER,
+    avatarUrl: user.image ?? undefined,
+    coverUrl: user.coverImage ?? undefined,
+    bio: user.bio || '',
+    location: user.location ?? undefined,
+    website: user.website ?? undefined,
+    isVerified: user.isVerified,
+    isPrivate: user.isPrivate,
+    status: statusMap[user.status] ?? 'active',
+    followersCount: user._count.followers,
+    followingCount: user._count.following,
+    postsCount: user._count.posts,
+    joinedAt: user.createdAt,
+  };
+}
 
 function validateProfileImage(file: File) {
   if (!file.type.startsWith('image/')) {
@@ -98,12 +193,12 @@ export function ProfilePage() {
   const posts = useAppSelector((s) => s.feed.posts);
   const savedPostIds = useAppSelector((s) => s.feed.savedPostIds);
 
-  const currentUser = users.find((u) => u.id === currentUserId);
   const resolvedUser = routeUserId
     ? users.find((u) => u.id === routeUserId || u.username === routeUserId)
     : users.find((u) => u.id === currentUserId) || users[0];
 
   const user = resolvedUser;
+  const profileUserId = user?.id;
   const isOwnProfile = Boolean(user && user.id === currentUserId);
 
   useDocumentMeta(
@@ -123,6 +218,105 @@ export function ProfilePage() {
     alt: string;
   } | null>(null);
   const [hoverFollowBtn, setHoverFollowBtn] = useState(false);
+  const [pendingFollowIds, setPendingFollowIds] = useState<string[]>([]);
+  const [profileConnections, setProfileConnections] = useState<{
+    userId: string;
+    followers: ConnectionPerson[];
+    following: ConnectionPerson[];
+  }>({userId: '', followers: [], following: []});
+  const [profileLoadStatus, setProfileLoadStatus] = useState<
+    'idle' | 'loading' | 'ready' | 'error'
+  >('idle');
+
+  useEffect(() => {
+    if (!routeUserId) return;
+    const cachedUser = users.find(
+      (candidate) =>
+        candidate.id === routeUserId || candidate.username === routeUserId
+    );
+    if (cachedUser) return;
+
+    let cancelled = false;
+    const loadProfile = async () => {
+      setProfileLoadStatus('loading');
+      try {
+        const response = await fetch(
+          `/api/users/${encodeURIComponent(routeUserId)}`,
+          {cache: 'no-store'}
+        );
+        if (!response.ok) {
+          throw new Error('Unable to load this profile.');
+        }
+        const data = (await response.json()) as {user: ProfileResponseUser};
+        if (cancelled) return;
+        dispatch(addUsers([toProfileUser(data.user)]));
+        setProfileLoadStatus('ready');
+      } catch (error) {
+        console.error('Unable to load profile.', error);
+        if (!cancelled) {
+          setProfileLoadStatus('error');
+          toast.error('Unable to load this profile.');
+        }
+      }
+    };
+    void loadProfile();
+    return () => {
+      cancelled = true;
+    };
+  }, [dispatch, routeUserId, users]);
+
+  useEffect(() => {
+    void fetch('/api/follows/requests/sent', {cache: 'no-store'})
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = (await response.json()) as {
+          requests: Array<{followingId: string}>;
+        };
+        setPendingFollowIds(data.requests.map((request) => request.followingId));
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!profileUserId) return;
+    let cancelled = false;
+    const loadConnections = async () => {
+      const [followersResponse, followingResponse] = await Promise.all([
+        fetch(
+          `/api/follows/followers?userId=${encodeURIComponent(profileUserId)}&pageSize=50`,
+          {cache: 'no-store'}
+        ),
+        fetch(
+          `/api/follows/following?userId=${encodeURIComponent(profileUserId)}&pageSize=50`,
+          {cache: 'no-store'}
+        ),
+      ]);
+      if (!followersResponse.ok || !followingResponse.ok) {
+        throw new Error('Unable to load profile connections.');
+      }
+      const followersData = (await followersResponse.json()) as {
+        items: ConnectionResponsePerson[];
+      };
+      const followingData = (await followingResponse.json()) as {
+        accepted: ConnectionResponsePerson[];
+      };
+      if (cancelled) return;
+      setProfileConnections({
+        userId: profileUserId,
+        followers: followersData.items.map(toConnectionPerson),
+        following: followingData.accepted.map(toConnectionPerson),
+      });
+    };
+    void loadConnections().catch((error) => {
+      console.error('Unable to load profile connections.', error);
+      if (!cancelled) {
+        toast.error('Unable to load profile followers and following.');
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [profileUserId]);
 
   const [draftAvatarUrl, setDraftAvatarUrl] = useState<string | undefined>(user?.avatarUrl);
   const [draftCoverUrl, setDraftCoverUrl] = useState<string | undefined>(user?.coverUrl);
@@ -205,22 +399,20 @@ export function ProfilePage() {
     multiple: false,
   });
 
-  const userFollowersList = useMemo(() => {
-    if (!user) return [];
-    return users.filter(
-      (candidate) =>
-        candidate.id !== user.id &&
-        (followingGraph[candidate.id] ?? []).includes(user.id)
-    );
-  }, [users, user, followingGraph]);
-
-  const userFollowingList = useMemo(() => {
-    if (!user) return [];
-    const targetFollowingIds = followingGraph[user.id] ?? [];
-    return users.filter(
-      (candidate) => candidate.id !== user.id && targetFollowingIds.includes(candidate.id)
-    );
-  }, [users, user, followingGraph]);
+  const userFollowersList = useMemo(
+    () =>
+      profileConnections.userId === profileUserId
+        ? profileConnections.followers
+        : [],
+    [profileConnections, profileUserId]
+  );
+  const userFollowingList = useMemo(
+    () =>
+      profileConnections.userId === profileUserId
+        ? profileConnections.following
+        : [],
+    [profileConnections, profileUserId]
+  );
 
   const mutualConnections = useMemo(() => {
     if (!user || isOwnProfile) return [];
@@ -232,7 +424,8 @@ export function ProfilePage() {
   if (
     sessionStatus === 'loading' ||
     hydrationStatus === 'idle' ||
-    hydrationStatus === 'loading'
+    hydrationStatus === 'loading' ||
+    (!user && profileLoadStatus !== 'error')
   ) {
     return (
       <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
@@ -244,7 +437,7 @@ export function ProfilePage() {
     );
   }
 
-  if (hydrationStatus === 'error') {
+  if (hydrationStatus === 'error' || profileLoadStatus === 'error') {
     return (
       <div className="mx-auto max-w-3xl px-4 py-12">
         <EmptyState
@@ -280,7 +473,10 @@ export function ProfilePage() {
   }
 
   const isFollowing = followingIds.includes(user.id);
-  const followsYou = !isOwnProfile && (followingGraph[user.id] ?? []).includes(currentUserId);
+  const isFollowPending = pendingFollowIds.includes(user.id);
+  const followsYou =
+    !isOwnProfile &&
+    userFollowingList.some((person) => person.id === currentUserId);
   const isMutual = isFollowing && followsYou;
   const isBlocked = !isOwnProfile && blockedUserIds.includes(user.id);
   const isPrivateLocked = user.isPrivate && !isOwnProfile && !isFollowing;
@@ -310,40 +506,13 @@ export function ProfilePage() {
 
   const handleToggleFollow = async (targetId: string, targetName: string) => {
     const currentlyFollowing = followingIds.includes(targetId);
-    const shouldFollow = !currentlyFollowing;
-    if (!(await followUser(targetId, shouldFollow, targetName)) || !shouldFollow) {
-      return;
-    }
-
-    if (currentUser) {
-      dispatch(
-        pushNotification({
-          id: `not_follow_${Date.now()}`,
-          actorId: currentUser.id,
-          type: 'follow',
-          title: `You started following ${targetName}`,
-          description: 'Their latest visual posts will appear in your Following feed.',
-          createdAt: new Date().toISOString(),
-          isRead: true,
-          targetPath: `/profile/${targetId}`,
-        })
-      );
-      void fetch('/api/notifications', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          type: 'FOLLOW',
-          targetName,
-          targetPath: `/profile/${targetId}`,
-        }),
-      })
-        .then((response) => {
-          if (!response.ok) throw new Error('Unable to save follow activity.');
-        })
-        .catch((error) => {
-          console.error('Unable to save follow activity.', error);
-          toast.error('Unable to save this activity to notifications.');
-        });
+    const isPending = pendingFollowIds.includes(targetId);
+    const shouldFollow = !currentlyFollowing && !isPending;
+    if (!(await followUser(targetId, shouldFollow, targetName))) return;
+    if (isPending) {
+      setPendingFollowIds((current) => current.filter((id) => id !== targetId));
+    } else if (shouldFollow) {
+      setPendingFollowIds((current) => [...current, targetId]);
     }
   };
 
@@ -642,7 +811,7 @@ export function ProfilePage() {
         </div>
 
         <div className="px-5 pb-6">
-          <div className="-mt-16 flex flex-wrap items-end justify-between gap-4 sm:-mt-20">
+          <div className="-mt-14 flex flex-wrap items-end justify-between gap-4 sm:-mt-20">
             <div className="relative">
               {user.avatarUrl && !isPrivateLocked ? (
                 <button
@@ -660,6 +829,7 @@ export function ProfilePage() {
                     name={user.displayName}
                     src={user.avatarUrl}
                     size="2xl"
+                    mobileSize="xl"
                     className="rounded-full ring-4 ring-white shadow-lg dark:ring-[#0B1426]"
                   />
                 </button>
@@ -668,6 +838,7 @@ export function ProfilePage() {
                   name={user.displayName}
                   src={user.avatarUrl}
                   size="2xl"
+                  mobileSize="xl"
                   className="rounded-full ring-4 ring-white shadow-lg dark:ring-[#0B1426]"
                 />
               )}
@@ -678,7 +849,7 @@ export function ProfilePage() {
                   disabled={uploadingImage}
                   aria-label="Upload profile photo"
                   title="Change profile photo"
-                  className="absolute right-1 bottom-1 flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-blue-600 text-white shadow-sm hover:bg-blue-700 dark:border-[#0B1426] cursor-pointer transition-colors"
+                  className="absolute right-1 bottom-1 flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-blue-600 text-white shadow-sm hover:bg-blue-700 dark:border-[#0B1426] cursor-pointer transition-colors sm:h-10 sm:w-10"
                 >
                   <Camera className="h-3.5 w-3.5" />
                 </button>
@@ -738,7 +909,12 @@ export function ProfilePage() {
                         'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300'
                     )}
                   >
-                    {isFollowing ? (
+                    {isFollowPending ? (
+                      <>
+                        <UserCheck className="h-4 w-4" />
+                        Requested
+                      </>
+                    ) : isFollowing ? (
                       hoverFollowBtn ? (
                         <>
                           <UserMinus className="h-4 w-4" />
@@ -763,7 +939,17 @@ export function ProfilePage() {
                     )}
                   </Button>
 
-                  <Button size="sm" variant="outline" onClick={handleMessageUser}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleMessageUser}
+                    disabled={!followsYou}
+                    title={
+                      followsYou
+                        ? 'Message this follower'
+                        : 'Only followers can start a conversation'
+                    }
+                  >
                     <MessageCircle className="h-4 w-4" />
                     Message
                   </Button>
@@ -1471,7 +1657,6 @@ export function ProfilePage() {
             </p>
           ) : (
             modalUsersList.map((person) => {
-              const personIsFollowing = followingIds.includes(person.id);
               const personFollowsCurrent = (followingGraph[person.id] ?? []).includes(
                 currentUserId
               );
@@ -1497,19 +1682,6 @@ export function ProfilePage() {
                       </p>
                     </div>
                   </Link>
-                  {!isSelf && (
-                    <Button
-                      size="sm"
-                      variant={personIsFollowing ? 'secondary' : 'outline'}
-                      onClick={() => handleToggleFollow(person.id, person.displayName)}
-                    >
-                      {personIsFollowing
-                        ? 'Following'
-                        : personFollowsCurrent
-                        ? 'Follow Back'
-                        : 'Follow'}
-                    </Button>
-                  )}
                 </div>
               );
             })

@@ -63,8 +63,16 @@ export interface CommentItem {
   createdAt: string;
   likesCount: number;
   isLiked?: boolean;
+  author?: CommentAuthor;
   parentId?: string;
   replies: CommentItem[];
+}
+
+export interface CommentAuthor {
+  id: string;
+  displayName: string;
+  username: string;
+  avatarUrl?: string;
 }
 
 export interface PostLinkPreview {
@@ -91,6 +99,7 @@ export interface PostItem {
   status: 'published' | 'scheduled' | 'draft' | 'removed';
   scheduledFor?: string;
   isSponsored?: boolean;
+  canComment?: boolean;
 }
 
 export interface CommunitySpace {
@@ -163,6 +172,10 @@ export type NotificationType =
   | 'like'
   | 'comment'
   | 'follow'
+  | 'follow_request'
+  | 'follow_accepted'
+  | 'follow_rejected'
+  | 'new_follower'
   | 'mention'
   | 'campaign'
   | 'moderation'

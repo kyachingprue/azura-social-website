@@ -193,7 +193,7 @@ export function FeedComposerCard() {
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
             placeholder={`What's on your mind, ${firstName}?`}
-            className="w-full resize-none rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-[#081022] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-cyan-500"
+            className="w-full resize-none rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-[#081022] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-cyan-500 dark:focus:bg-[#081022]"
           />
 
           {attachedImages.length > 0 && (

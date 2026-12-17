@@ -48,6 +48,12 @@ export async function GET() {
       where: {
         id: {not: session.user.id},
         status: 'ACTIVE',
+        following: {
+          some: {
+            followingId: session.user.id,
+            status: 'ACCEPTED',
+          },
+        },
       },
       orderBy: [{name: 'asc'}, {username: 'asc'}],
       take: 100,
@@ -55,7 +61,33 @@ export async function GET() {
     }),
   ]);
 
-  const conversations = records.map((conversation) => {
+  const conversationUserIds = records.flatMap((conversation) =>
+    conversation.participants
+      .map((participant) => participant.userId)
+      .filter((userId) => userId !== session.user.id)
+  );
+  const acceptedFollowers = conversationUserIds.length
+    ? await prisma.follow.findMany({
+        where: {
+          followingId: session.user.id,
+          followerId: {in: conversationUserIds},
+          status: 'ACCEPTED',
+        },
+        select: {followerId: true},
+      })
+    : [];
+  const acceptedFollowerIds = new Set(
+    acceptedFollowers.map((follow) => follow.followerId)
+  );
+  const eligibleRecords = records.filter((conversation) =>
+    conversation.participants.every(
+      (participant) =>
+        participant.userId === session.user.id ||
+        acceptedFollowerIds.has(participant.userId)
+    )
+  );
+
+  const conversations = eligibleRecords.map((conversation) => {
     const messages = [...conversation.messages].reverse();
     const participant = conversation.participants.find(
       (item) => item.userId === session.user.id
@@ -126,6 +158,21 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {error: 'One or more selected users are unavailable.'},
       {status: 400}
+    );
+  }
+
+  const acceptedFollowers = await prisma.follow.findMany({
+    where: {
+      followingId: session.user.id,
+      followerId: {in: participantIds},
+      status: 'ACCEPTED',
+    },
+    select: {followerId: true},
+  });
+  if (acceptedFollowers.length !== participantIds.length) {
+    return NextResponse.json(
+      {error: 'You can only message users who follow you.'},
+      {status: 403}
     );
   }
 

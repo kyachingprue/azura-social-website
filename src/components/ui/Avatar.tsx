@@ -6,6 +6,7 @@ interface AvatarProps {
   name: string;
   src?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl';
+  mobileSize?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   hasStoryRing?: boolean;
   storyViewed?: boolean;
   className?: string;
@@ -17,18 +18,30 @@ const sizeMap = {
   md: 'h-10 w-10 text-sm',
   lg: 'h-14 w-14 text-base',
   xl: 'h-20 w-20 text-xl',
-  '2xl': 'h-32 w-32 text-2xl sm:h-36 sm:w-36',
+  '2xl': 'h-28 w-28 text-2xl sm:h-36 sm:w-36',
 };
 
 export function Avatar({
   name,
   src,
   size = 'md',
+  mobileSize,
   hasStoryRing = false,
   storyViewed = false,
   className,
 }: AvatarProps) {
   const [imgError, setImgError] = useState(false);
+  const desktopSizeClasses = sizeMap[size].split(' ');
+  const resolvedSize = mobileSize
+    ? cn(
+        sizeMap[mobileSize],
+        desktopSizeClasses
+          .filter((className) => /^(h-|w-|text-)/.test(className))
+          .filter((className) => !className.includes(':'))
+          .map((className) => `sm:${className}`),
+        desktopSizeClasses.filter((className) => className.startsWith('sm:'))
+      )
+    : sizeMap[size];
 
   const inner =
     src && !imgError ? (
@@ -39,7 +52,7 @@ export function Avatar({
         onError={() => setImgError(true)}
         className={cn(
           'rounded-full object-cover bg-slate-200 dark:bg-slate-800',
-          sizeMap[size],
+          resolvedSize,
           hasStoryRing && 'border-2 border-white dark:border-[#0B1426]'
         )}
       />
@@ -48,7 +61,7 @@ export function Avatar({
         aria-label={name}
         className={cn(
           'flex items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-cyan-500 font-display font-semibold text-white select-none',
-          sizeMap[size],
+          resolvedSize,
           hasStoryRing && 'border-2 border-white dark:border-[#0B1426]'
         )}
       >
