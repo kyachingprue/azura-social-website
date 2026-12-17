@@ -175,6 +175,9 @@ async function main() {
     onlineUsers.set(userId, (onlineUsers.get(userId) ?? 0) + 1);
     socket.emit('presence:state', [...onlineUsers.keys()]);
     socket.broadcast.emit('presence:online', {userId});
+    socket.on('presence:request', () => {
+      socket.emit('presence:state', [...onlineUsers.keys()]);
+    });
     void prisma.conversationParticipant
       .findMany({
         where: {userId},

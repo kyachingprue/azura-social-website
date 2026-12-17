@@ -121,6 +121,14 @@ export function MessagesPage() {
   const [isConnected, setIsConnected] = useState(false);
   const messageScrollRef = useRef<HTMLDivElement>(null);
   const {isScrolling, onScroll} = useAutoRevealScroll();
+  const {
+    isScrolling: inboxScrolling,
+    onScroll: onInboxScroll,
+  } = useAutoRevealScroll();
+  const {
+    isScrolling: contactsScrolling,
+    onScroll: onContactsScroll,
+  } = useAutoRevealScroll();
   const socketRef = useRef<ReturnType<typeof getRealtimeSocket>>(undefined);
   const conversationsRef = useRef(conversations);
   const failedDraftRef = useRef('');
@@ -197,6 +205,7 @@ export function MessagesPage() {
 
       const onConnect = () => {
         setIsConnected(true);
+        socket?.emit('presence:request');
         conversationsRef.current.forEach((conversation) => {
           socket?.emit('conversation:join', conversation.id);
         });
@@ -564,7 +573,13 @@ export function MessagesPage() {
             </label>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+          <div
+            onScroll={onInboxScroll}
+            className={cn(
+              'scroll-y-reveal min-h-0 flex-1 px-2 pb-3',
+              inboxScrolling && 'is-scrolling'
+            )}
+          >
             {isLoading ? (
               <div className="space-y-2 px-1">
                 {[1, 2, 3, 4].map((item) => (
@@ -910,7 +925,13 @@ export function MessagesPage() {
               className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-[#060D1B]"
             />
           </label>
-          <div className="max-h-60 space-y-1 overflow-y-auto rounded-lg border border-slate-100 p-1 dark:border-slate-800">
+          <div
+            onScroll={onContactsScroll}
+            className={cn(
+              'scroll-y-reveal max-h-60 space-y-1 rounded-lg border border-slate-100 p-1 dark:border-slate-800',
+              contactsScrolling && 'is-scrolling'
+            )}
+          >
             {filteredContacts.map((contact) => {
               const checked = selectedIds.includes(contact.id);
               return (
